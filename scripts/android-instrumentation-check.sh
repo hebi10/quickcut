@@ -5,6 +5,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 RESULTS=app/build/outputs/androidTest-results/connected
 REPORTS=app/build/reports/androidTests/connected
 PREFLIGHT=quickcut-native-preflight-results
+api29_stage="${QUICKCUT_API29_STAGE:-all}"
+phase_dir=quickcut-api29-full-suite
 first_failure=0
 last_status=0
 
@@ -19,6 +21,74 @@ run_checked() {
   fi
   return 0
 }
+
+case "$api29_stage" in
+  all) ;;
+  offscreen|regular)
+    if [[ "${QUICKCUT_EMULATOR_API:-}" != 29 ]]; then
+      echo "::error::Isolated instrumentation stages require API 29."
+      exit 2
+    fi
+    ;;
+  *)
+    echo "::error::Unknown API 29 instrumentation stage."
+    exit 2
+    ;;
+esac
+
+run_api29_phase() {
+  local phase="$1" budget="$2"
+  shift 2
+  local phase_status
+  local xmls=()
+  rm -rf "$RESULTS" "$REPORTS"
+  run_checked "API29 full-suite phase $phase" timeout --kill-after=30s "$budget" gradle --no-daemon \
+    -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true :app:connectedDebugAndroidTest \
+    "$@"
+  phase_status="$last_status"
+  if [[ "$phase_status" -ne 0 ]]; then
+    timeout --kill-after=2s 15s adb logcat -d -v threadtime \
+      -s QuickCutApi29Probe:I TestRunner:I AndroidRuntime:E ActivityManager:E \
+      > "quickcut-host-diagnostics/api29-$phase-failure.log" || true
+    timeout --kill-after=2s 10s adb shell dumpsys activity processes \
+      > "quickcut-host-diagnostics/api29-$phase-processes.txt" || true
+  fi
+  mapfile -d '' xmls < <(find "$RESULTS" -name 'TEST-*.xml' -print0 2>/dev/null)
+  if [[ "${#xmls[@]}" -ne 1 ]]; then
+    run_checked "Require one API29 $phase XML result" false
+  else
+    run_checked "Preserve API29 $phase XML" cp -- "${xmls[0]}" "$phase_dir/TEST-api29-$phase.xml"
+  fi
+  if ! python3 "$SCRIPT_DIR/ci-android-health.py" --expected-api 29; then
+    echo "::error::API29 emulator lost its connection after phase $phase; stop remaining test phases."
+    if [[ "$phase_status" -ne 0 ]]; then exit "$phase_status"; fi
+    exit 86
+  fi
+}
+
+run_api29_offscreen() {
+  run_api29_phase offscreen_single 10m \
+    "-Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.export.BackgroundExportInstrumentedTest#actualExportFinishesOffscreenAndItsResultSurvivesActivityRecreation"
+  run_api29_phase offscreen_batch 10m \
+    "-Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.export.BackgroundExportInstrumentedTest#batchContinuesToTheSecondFileAndPublishesBothWhileScreenIsOff"
+  run_api29_phase media3 15m \
+    "-Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.export.BackgroundMedia3ExportInstrumentedTest"
+}
+
+if [[ "$api29_stage" == offscreen ]]; then
+  rm -rf "$phase_dir" quickcut-stage20-evidence quickcut-ui08a-evidence
+  mkdir -p "$phase_dir" quickcut-host-diagnostics
+  run_api29_offscreen
+  if [[ "$first_failure" -ne 0 ]]; then exit "$first_failure"; fi
+  printf '%s\n' "${QUICKCUT_SOURCE_SHA:-}" > "$phase_dir/offscreen-source-sha"
+  exit 0
+fi
+if [[ "$api29_stage" == regular ]] && {
+    [[ ! -f "$phase_dir/offscreen-source-sha" ]] ||
+    [[ "$(cat "$phase_dir/offscreen-source-sha")" != "${QUICKCUT_SOURCE_SHA:-}" ]]; }; then
+  echo "::error::Successful offscreen results for this source are required before regular API29 QA."
+  exit 1
+fi
 
 # Preserve focused evidence before the mandatory unfiltered run can replace it.
 rm -rf "$PREFLIGHT" "$RESULTS" "$REPORTS" quickcut-main10-preflight quickcut-stage20-evidence
@@ -76,49 +146,9 @@ run_checked "Clear full-suite Main10 evidence" timeout --kill-after=2s 10s adb s
 # codec stress classes into fresh instrumentation processes. Consecutive
 # API29 media tests have repeatedly wedged the emulator service at test 105.
 if [[ "${QUICKCUT_EMULATOR_API:-}" == 29 ]]; then
-  phase_dir=quickcut-api29-full-suite
-  rm -rf "$phase_dir"
+  if [[ "$api29_stage" == all ]]; then rm -rf "$phase_dir"; fi
   mkdir -p "$phase_dir" quickcut-host-diagnostics
-
-  run_api29_phase() {
-    local phase="$1" budget="$2"
-    shift 2
-    local selectors=("$@")
-    local phase_status
-    local xmls=()
-    rm -rf "$RESULTS" "$REPORTS"
-    run_checked "API29 full-suite phase $phase" timeout --kill-after=30s "$budget" gradle --no-daemon \
-      -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true :app:connectedDebugAndroidTest \
-      "${selectors[@]}"
-    phase_status="$last_status"
-    if [[ "$phase_status" -ne 0 ]]; then
-      timeout --kill-after=2s 15s adb logcat -d -v threadtime \
-        -s QuickCutApi29Probe:I TestRunner:I AndroidRuntime:E ActivityManager:E \
-        > "quickcut-host-diagnostics/api29-$phase-failure.log" || true
-      timeout --kill-after=2s 10s adb shell dumpsys activity processes \
-        > "quickcut-host-diagnostics/api29-$phase-processes.txt" || true
-    fi
-    mapfile -d '' xmls < <(find "$RESULTS" -name 'TEST-*.xml' -print0 2>/dev/null)
-    if [[ "${#xmls[@]}" -ne 1 ]]; then
-      run_checked "Require one API29 $phase XML result" false
-    else
-      run_checked "Preserve API29 $phase XML" cp -- "${xmls[0]}" "$phase_dir/TEST-api29-$phase.xml"
-    fi
-    # API29 can drop adb after completing most tests. Detect it before starting
-    # another 10-15 minute phase instead of compounding one emulator failure.
-    # A failed identity probe cannot approve any missing XML or PNG evidence.
-    if ! python3 "$SCRIPT_DIR/ci-android-health.py" --expected-api 29; then
-      echo "::error::API29 emulator lost its connection after phase $phase; stop remaining test phases."
-      if [[ "$phase_status" -ne 0 ]]; then exit "$phase_status"; fi
-      exit 86
-    fi
-  }
-  # API29: background-screen-off tests share MainActivity, native encoder and
-  # Android Settings state. A 4GB emulator stalled after the batch-screen-off
-  # test while launching the single-screen-off test (101/288 completed).
-  # Execute every original test exactly once, but isolate the two high-risk
-  # methods in separate instrumentation processes after the 286 regular tests.
-  # Keep the existing Media3 screen-off stress process last.
+  # Keep the 286 regular cases separate from the date and screen-off cases.
   api29_exclusions="-Pandroid.testInstrumentationRunnerArguments.notClass=com.hebi.quickcut.media.BatchDateExportInstrumentedTest,com.hebi.quickcut.export.BackgroundExportInstrumentedTest,com.hebi.quickcut.export.BackgroundMedia3ExportInstrumentedTest"
   run_api29_phase date 10m \
     "-Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.media.BatchDateExportInstrumentedTest"
@@ -128,12 +158,7 @@ if [[ "${QUICKCUT_EMULATOR_API:-}" == 29 ]]; then
     "-Pandroid.testInstrumentationRunnerArguments.package=com.hebi.quickcut.ui"
   run_api29_phase remaining_other 20m "$api29_exclusions" \
     "-Pandroid.testInstrumentationRunnerArguments.notPackage=com.hebi.quickcut.ui"
-  run_api29_phase offscreen_single 10m \
-    "-Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.export.BackgroundExportInstrumentedTest#actualExportFinishesOffscreenAndItsResultSurvivesActivityRecreation"
-  run_api29_phase offscreen_batch 10m \
-    "-Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.export.BackgroundExportInstrumentedTest#batchContinuesToTheSecondFileAndPublishesBothWhileScreenIsOff"
-  run_api29_phase media3 15m \
-    "-Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.export.BackgroundMedia3ExportInstrumentedTest"
+  if [[ "$api29_stage" == all ]]; then run_api29_offscreen; fi
 
   rm -rf "$RESULTS"
   mkdir -p "$RESULTS/debug"

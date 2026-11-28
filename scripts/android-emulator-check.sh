@@ -18,10 +18,10 @@ on_failure() {
 }
 trap on_failure EXIT
 
-# An older version-code fixture uses this runner's same debug key. This checks
-# Android's update/data retention path, not compatibility with old distributed APKs.
-repo_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
-current_version_code=$(python3 - "$repo_dir" <<'PYVERSION'
+if [[ "${QUICKCUT_API29_STAGE:-all}" != offscreen ]]; then
+  # An older version-code fixture uses this runner's same debug key to verify update data retention.
+  repo_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
+  current_version_code=$(python3 - "$repo_dir" <<'PYVERSION'
 import importlib.util
 from pathlib import Path
 import sys
@@ -34,36 +34,37 @@ if int(code) <= 1:
     raise ValueError('The update fixture requires a positive preceding version code')
 print(code)
 PYVERSION
-)
-older_version_code=$((current_version_code - 1))
-gradle --no-daemon -PquickcutTestVersionCode="$older_version_code" :app:assembleDebug
-adb install -r -d app/build/outputs/apk/debug/app-debug.apk
-if [[ ! $(adb shell dumpsys package com.hebi.quickcut) =~ versionCode=${older_version_code}[[:space:]] ]]; then
-  echo "::error::Older-version update fixture was not installed"
-  exit 1
-fi
-adb shell run-as com.hebi.quickcut mkdir -p files
-printf 'quickcut-update-data' | adb shell run-as com.hebi.quickcut sh -c '"cat > files/update-sentinel"'
-gradle --no-daemon :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-if [[ ! $(adb shell dumpsys package com.hebi.quickcut) =~ versionCode=${current_version_code}[[:space:]] ]]; then
-  echo "::error::Update candidate was not installed"
-  exit 1
-fi
-if [ "$(adb shell run-as com.hebi.quickcut cat files/update-sentinel | tr -d '\r')" != "quickcut-update-data" ]; then
-  echo "::error::Same-signature update did not retain application data"
-  exit 1
-fi
-adb shell run-as com.hebi.quickcut rm files/update-sentinel
-echo "Same-signature version-code $older_version_code to $current_version_code update retained application data"
-python3 "$repo_dir/scripts/android-startup-check.py"
+  )
+  older_version_code=$((current_version_code - 1))
+  gradle --no-daemon -PquickcutTestVersionCode="$older_version_code" :app:assembleDebug
+  adb install -r -d app/build/outputs/apk/debug/app-debug.apk
+  if [[ ! $(adb shell dumpsys package com.hebi.quickcut) =~ versionCode=${older_version_code}[[:space:]] ]]; then
+    echo "::error::Older-version update fixture was not installed"
+    exit 1
+  fi
+  adb shell run-as com.hebi.quickcut mkdir -p files
+  printf 'quickcut-update-data' | adb shell run-as com.hebi.quickcut sh -c '"cat > files/update-sentinel"'
+  gradle --no-daemon :app:assembleDebug
+  adb install -r app/build/outputs/apk/debug/app-debug.apk
+  if [[ ! $(adb shell dumpsys package com.hebi.quickcut) =~ versionCode=${current_version_code}[[:space:]] ]]; then
+    echo "::error::Update candidate was not installed"
+    exit 1
+  fi
+  if [ "$(adb shell run-as com.hebi.quickcut cat files/update-sentinel | tr -d '\r')" != "quickcut-update-data" ]; then
+    echo "::error::Same-signature update did not retain application data"
+    exit 1
+  fi
+  adb shell run-as com.hebi.quickcut rm files/update-sentinel
+  echo "Same-signature version-code $older_version_code to $current_version_code update retained application data"
+  python3 "$repo_dir/scripts/android-startup-check.py"
 
-adb shell wm size 1280x800
-adb shell wm density 160
-sleep 3
-adb exec-out screencap -p > quickcut-tablet-start.png
-adb shell wm size reset
-adb shell wm density reset
+  adb shell wm size 1280x800
+  adb shell wm density 160
+  sleep 3
+  adb exec-out screencap -p > quickcut-tablet-start.png
+  adb shell wm size reset
+  adb shell wm density reset
+fi
 
 mkdir -p app/src/androidTest/assets
 ffmpeg -hide_banner -loglevel error -y \

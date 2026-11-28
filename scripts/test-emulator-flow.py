@@ -240,7 +240,7 @@ compile(STUB, "<quickcut-emulator-flow-stub>", "exec")
 
 
 class EmulatorFlowTest(unittest.TestCase):
-    def run_flow(self, preflight=0, full=0, **settings):
+    def run_flow(self, preflight=0, full=0, isolated_api29=False, **settings):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -256,8 +256,21 @@ class EmulatorFlowTest(unittest.TestCase):
         # The CI unit-flow stub has no emulator matrix, but release evidence requires a device API.
         # Keep explicit API 29 scenarios unchanged and preserve the real runner's API when supplied.
         env.setdefault("QUICKCUT_EMULATOR_API", "36")
-        result = subprocess.run(["bash", str(SCRIPT)], cwd=root, env=env,
-                                capture_output=True, text=True, timeout=10)
+        def run(stage):
+            return subprocess.run(
+                ["bash", str(SCRIPT)], cwd=root,
+                env={**env, "QUICKCUT_API29_STAGE": stage},
+                capture_output=True, text=True, timeout=15,
+            )
+
+        if isolated_api29:
+            result = run("offscreen")
+            self.assertFalse((root / "quickcut-stage20-evidence/verified-screens-and-tests.json").exists())
+            self.assertFalse((root / "quickcut-ui08a-evidence/release-qa.json").exists())
+            if result.returncode == 0:
+                result = run("regular")
+        else:
+            result = run(env.get("QUICKCUT_API29_STAGE", "all"))
         events_path = root / "events.jsonl"
         if not events_path.is_file():
             raise AssertionError(
@@ -291,8 +304,8 @@ class EmulatorFlowTest(unittest.TestCase):
             return "full"
         gradle_calls = [event for event in events if event[0] == "gradle"]
         phases = [gradle_phase(event) for event in gradle_calls]
-        if phases and phases[0] == "native_35":
-            phases[0] = "preflight"
+        if "native_35" in phases:
+            phases[phases.index("native_35")] = "preflight"
         return result, root, events, phases
 
     def test_api35_keeps_292_cases_and_isolates_codec_stress(self):
@@ -437,6 +450,29 @@ class EmulatorFlowTest(unittest.TestCase):
                                  ["--kill-after=30s", "10m"], ["--kill-after=30s", "10m"],
                                  ["--kill-after=30s", "15m"]])
         self.assertIn("All 292 distinct API29 tests passed", result.stdout)
+
+    def test_api29_workflow_uses_distinct_avds_in_the_same_matrix_job(self):
+        workflow = (SCRIPT.parents[1] / ".github/workflows/emulator-smoke.yml").read_text(encoding="utf-8")
+        self.assertIn("api: [29, 35, 36]", workflow)
+        self.assertIn("avd-name: quickcut-api29-offscreen", workflow)
+        self.assertIn("'quickcut-api29-regular'", workflow)
+        self.assertLess(workflow.index("QUICKCUT_API29_STAGE: offscreen"),
+                        workflow.index("QUICKCUT_API29_STAGE: ${{ matrix.api == 29 && 'regular' || 'all' }}"))
+
+    def test_api29_offscreen_first_combines_all_original_results_with_regular_evidence(self):
+        result, root, _, phases = self.run_flow(QUICKCUT_EMULATOR_API="29", isolated_api29=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(phases, ["offscreen_single", "offscreen_batch", "media3", "preflight",
+                                  "date", "remaining_ui", "remaining_other"])
+        self.assertIn("All 292 distinct API29 tests passed", result.stdout)
+        self.assertTrue((root / "quickcut-stage20-evidence/verified-screens-and-tests.json").is_file())
+
+    def test_api29_isolated_offscreen_failure_prevents_regular_and_release_manifest(self):
+        result, root, _, phases = self.run_flow(
+            QUICKCUT_EMULATOR_API="29", isolated_api29=True, OFFSCREEN_SINGLE_STATUS=46)
+        self.assertEqual(result.returncode, 46)
+        self.assertEqual(phases, ["offscreen_single", "offscreen_batch", "media3"])
+        self.assertFalse((root / "quickcut-ui08a-evidence/release-qa.json").exists())
 
     def test_api29_failed_media3_phase_stays_failed_after_coverage_check(self):
         result, root, _, phases = self.run_flow(QUICKCUT_EMULATOR_API="29", MEDIA3_STATUS=44)

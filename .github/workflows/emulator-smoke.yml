@@ -208,9 +208,32 @@ jobs:
                   break
           print('Host monitor stopped.', flush=True)
           PY
+      # API 29 can lose its device connection when background export runs after the regular suite.
+      # Keep both legs in the same job and preserve the offscreen XML in the runner workspace.
+      - name: Run QuickCut offscreen exports on a fresh API 29 emulator
+        if: matrix.api == 29
+        env:
+          QUICKCUT_EMULATOR_API: 29
+          QUICKCUT_API29_STAGE: offscreen
+          QUICKCUT_SOURCE_SHA: ${{ github.sha }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          avd-name: quickcut-api29-offscreen
+          disk-size: 2048M
+          ram-size: 4096M
+          heap-size: 384M
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -no-metrics -partition-size 2048
+          disable-animations: true
+          script: bash scripts/android-emulator-check.sh
       - name: Launch QuickCut on API ${{ matrix.api }} emulator
         env:
           QUICKCUT_EMULATOR_API: ${{ matrix.api }}
+          QUICKCUT_API29_STAGE: ${{ matrix.api == 29 && 'regular' || 'all' }}
           QUICKCUT_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -221,6 +244,7 @@ jobs:
           target: ${{ matrix.api == 29 && 'default' || 'google_apis' }}
           arch: x86_64
           profile: pixel_6
+          avd-name: ${{ matrix.api == 29 && 'quickcut-api29-regular' || 'test' }}
           disk-size: 2048M
           ram-size: ${{ matrix.api == 29 && '4096M' || matrix.api == 35 && '3072M' || '2048M' }}
           heap-size: ${{ matrix.api == 29 && '384M' || '256M' }}

@@ -36,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -47,18 +46,6 @@ import com.hebi.quickcut.editor.SavedProject
 import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.settings.QuickCutThemeMode
 import com.hebi.quickcut.settings.QuickTrimSettings
-
-private val darkStudioHome = CutPalettes.Dark.copy(
-    background = Color(0xFF101E1A),
-    surface = Color(0xFF13251D),
-    panel = Color(0xFF1B3126),
-    border = Color(0xFF34493E),
-    accent = Color(0xFFAEF0BD),
-    onAccent = Color(0xFF11291C),
-    accentMuted = Color(0xFF294638),
-    secondaryAccent = Color(0xFFD8C69F),
-    secondaryText = Color(0xFFB0C1B5),
-)
 
 @Composable
 internal fun StudioBrand(
@@ -108,14 +95,13 @@ internal fun StudioStartScreen(
     onThemeModeChange: (QuickCutThemeMode) -> Unit = {},
     onHelp: (String) -> Unit = {},
 ) {
-    val theme = LocalCutPalette.current
+    val palette = LocalCutPalette.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    val darkHome = selectedTab == 0 && theme == CutPalettes.Dark
-    val palette = if (darkHome) darkStudioHome else theme
+    val darkHome = selectedTab == 0 && palette == CutPalettes.Dark
     val contentScroll = rememberScrollState()
     LaunchedEffect(selectedTab) { contentScroll.scrollTo(0) }
 
-    Column(Modifier.fillMaxSize().background(palette.background)) {
+    Column(Modifier.fillMaxSize().background(palette.background).testTag("quickcut-studio-screen")) {
         Column(
             modifier = Modifier.weight(1f).fillMaxWidth()
                 .verticalScroll(contentScroll)

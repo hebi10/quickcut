@@ -7,9 +7,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -50,6 +52,7 @@ class ThemeModeInstrumentedTest {
         captureUi03aTabs("light", light = true)
         compose.runOnIdle { mode = QuickCutThemeMode.DARK }
         compose.onNodeWithText("빠른 자르기 시작").assertIsDisplayed()
+        assertDarkHomePalette()
         capture("theme_dark_home.png", light = false)
         compose.onNodeWithText("일괄 편집 · 여러 영상").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("상세 편집").performScrollTo().assertIsDisplayed()
@@ -104,6 +107,25 @@ class ThemeModeInstrumentedTest {
         }
     }
 
+    private fun assertDarkHomePalette() {
+        val home = compose.onNodeWithTag("quickcut-studio-screen").captureToImage().asAndroidBitmap()
+        val background = home.getPixel(8, home.height / 2)
+        home.recycle()
+        assertEquals(
+            "Dark home background",
+            CutPalettes.Dark.background.toArgb(),
+            background,
+        )
+        val startButton = compose.onNodeWithTag("quickcut-home-start").captureToImage().asAndroidBitmap()
+        val actionColor = startButton.getPixel(8, startButton.height / 2)
+        startButton.recycle()
+        assertEquals(
+            "Dark home primary action",
+            CutPalettes.Dark.accent.toArgb(),
+            actionColor,
+        )
+    }
+
     private fun captureUi03aTabs(theme: String, light: Boolean) {
         capture("ui03a_" + theme + "_home.png", light)
 
@@ -139,5 +161,11 @@ class ThemeModeInstrumentedTest {
         file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         check(file.length() > 100)
         bitmap.recycle()
+        val arguments = InstrumentationRegistry.getArguments()
+        if (name.startsWith("theme_") && arguments.getString("publishHomeCaptures") == "true") {
+            val output = File(checkNotNull(arguments.getString("additionalTestOutputDir")))
+            check(output.isDirectory || output.mkdirs())
+            file.copyTo(File(output, name), overwrite = true)
+        }
     }
 }

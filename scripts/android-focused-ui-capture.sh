@@ -2,8 +2,12 @@
 set -euo pipefail
 
 scope=${CAPTURE_SCOPE:-editor}
+extra_test_args=()
 case "$scope" in
-  home) tests=com.hebi.quickcut.ui.ThemeModeInstrumentedTest ;;
+  home)
+    tests=com.hebi.quickcut.ui.ThemeModeInstrumentedTest
+    extra_test_args+=(-Pandroid.testInstrumentationRunnerArguments.publishHomeCaptures=true)
+    ;;
   editor)
     trim=com.hebi.quickcut.ui.TrimInputInstrumentedTest
     tests="com.hebi.quickcut.ui.EditorDesignInstrumentedTest,$trim#narrowQuickTrimWithLargeFontKeepsSaveOptionsReachable,$trim#landscapeQuickTrimWithLargeFontKeepsSaveOptionsReachable"
@@ -13,14 +17,14 @@ esac
 
 test_status=0
 gradle --no-daemon :app:connectedDebugAndroidTest \
-  "-Pandroid.testInstrumentationRunnerArguments.class=$tests" || test_status=$?
+  "-Pandroid.testInstrumentationRunnerArguments.class=$tests" "${extra_test_args[@]}" || test_status=$?
 
 capture_status=0
 if [[ "$scope" == home ]]; then
   mkdir -p quickcut-design-review
   for file in theme_light_home.png theme_dark_home.png; do
-    timeout 20s adb exec-out run-as com.hebi.quickcut cat "files/design-review/$file" \
-      > "quickcut-design-review/$file" || capture_status=$?
+    timeout 20s adb pull "/data/local/tmp/quickcut-design-review/$file" "quickcut-design-review/$file" \
+      || capture_status=$?
   done
   python3 - <<'PY' || capture_status=$?
 from pathlib import Path

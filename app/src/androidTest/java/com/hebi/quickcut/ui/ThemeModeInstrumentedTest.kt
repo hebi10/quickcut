@@ -2,7 +2,6 @@ package com.hebi.quickcut.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
-import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -162,24 +161,11 @@ class ThemeModeInstrumentedTest {
         file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         check(file.length() > 100)
         bitmap.recycle()
-        if (name.startsWith("theme_") && InstrumentationRegistry.getArguments().getString("publishHomeCaptures") == "true") {
-            publishHomeCapture(file)
+        val arguments = InstrumentationRegistry.getArguments()
+        if (name.startsWith("theme_") && arguments.getString("publishHomeCaptures") == "true") {
+            val output = File(checkNotNull(arguments.getString("additionalTestOutputDir")))
+            check(output.isDirectory || output.mkdirs())
+            file.copyTo(File(output, name), overwrite = true)
         }
-    }
-
-    private fun publishHomeCapture(file: File) {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val external = File(checkNotNull(instrumentation.targetContext.getExternalFilesDir(null)), file.name)
-        file.copyTo(external, overwrite = true)
-        require(external.absolutePath.matches(Regex("[A-Za-z0-9_./-]+")))
-        val directory = "/data/local/tmp/quickcut-design-review"
-        val destination = "$directory/${file.name}"
-        val descriptor = instrumentation.uiAutomation.executeShellCommand(
-            "mkdir -p $directory && cp ${external.absolutePath} $destination && wc -c $destination",
-        )
-        val copiedBytes = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use {
-            it.readText().trim().substringBefore(' ').toLongOrNull()
-        }
-        check(copiedBytes == file.length()) { "Home screenshot must survive instrumentation cleanup: ${file.name}" }
     }
 }

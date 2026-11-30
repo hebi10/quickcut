@@ -22,9 +22,15 @@ gradle --no-daemon :app:connectedDebugAndroidTest \
 capture_status=0
 if [[ "$scope" == home ]]; then
   mkdir -p quickcut-design-review
+  outputs=app/build/outputs/connected_android_test_additional_output
   for file in theme_light_home.png theme_dark_home.png; do
-    timeout 20s adb pull "/data/local/tmp/quickcut-design-review/$file" "quickcut-design-review/$file" \
-      || capture_status=$?
+    mapfile -d '' -t captures < <(find "$outputs" -type f -name "$file" -print0)
+    if (( ${#captures[@]} != 1 )); then
+      echo "Expected exactly one Gradle capture of $file, found ${#captures[@]}" >&2
+      capture_status=1
+      continue
+    fi
+    cp "${captures[0]}" "quickcut-design-review/$file" || capture_status=$?
   done
   python3 - <<'PY' || capture_status=$?
 from pathlib import Path

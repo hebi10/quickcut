@@ -108,17 +108,21 @@ class ThemeModeInstrumentedTest {
     }
 
     private fun assertDarkHomePalette() {
-        val home = compose.onRoot().captureToImage().asAndroidBitmap()
+        val home = compose.onNodeWithTag("quickcut-studio-screen").captureToImage().asAndroidBitmap()
+        val background = home.getPixel(8, home.height / 2)
+        home.recycle()
         assertEquals(
             "Dark home background",
             CutPalettes.Dark.background.toArgb(),
-            home.getPixel(8, home.height / 2),
+            background,
         )
         val startButton = compose.onNodeWithTag("quickcut-home-start").captureToImage().asAndroidBitmap()
+        val actionColor = startButton.getPixel(8, startButton.height / 2)
+        startButton.recycle()
         assertEquals(
             "Dark home primary action",
             CutPalettes.Dark.accent.toArgb(),
-            startButton.getPixel(8, startButton.height / 2),
+            actionColor,
         )
     }
 

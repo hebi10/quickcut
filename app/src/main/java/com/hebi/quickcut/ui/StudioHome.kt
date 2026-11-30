@@ -101,7 +101,7 @@ internal fun StudioStartScreen(
     val contentScroll = rememberScrollState()
     LaunchedEffect(selectedTab) { contentScroll.scrollTo(0) }
 
-    Column(Modifier.fillMaxSize().background(palette.background)) {
+    Column(Modifier.fillMaxSize().background(palette.background).testTag("quickcut-studio-screen")) {
         Column(
             modifier = Modifier.weight(1f).fillMaxWidth()
                 .verticalScroll(contentScroll)

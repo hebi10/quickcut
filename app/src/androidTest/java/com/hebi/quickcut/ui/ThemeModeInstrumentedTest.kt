@@ -7,9 +7,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -50,6 +52,7 @@ class ThemeModeInstrumentedTest {
         captureUi03aTabs("light", light = true)
         compose.runOnIdle { mode = QuickCutThemeMode.DARK }
         compose.onNodeWithText("빠른 자르기 시작").assertIsDisplayed()
+        assertDarkHomePalette()
         capture("theme_dark_home.png", light = false)
         compose.onNodeWithText("일괄 편집 · 여러 영상").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("상세 편집").performScrollTo().assertIsDisplayed()
@@ -102,6 +105,21 @@ class ThemeModeInstrumentedTest {
         } finally {
             settings.saveThemeMode(previous)
         }
+    }
+
+    private fun assertDarkHomePalette() {
+        val home = compose.onRoot().captureToImage().asAndroidBitmap()
+        assertEquals(
+            "Dark home background",
+            CutPalettes.Dark.background.toArgb(),
+            home.getPixel(8, home.height / 2),
+        )
+        val startButton = compose.onNodeWithTag("quickcut-home-start").captureToImage().asAndroidBitmap()
+        assertEquals(
+            "Dark home primary action",
+            CutPalettes.Dark.accent.toArgb(),
+            startButton.getPixel(8, startButton.height / 2),
+        )
     }
 
     private fun captureUi03aTabs(theme: String, light: Boolean) {

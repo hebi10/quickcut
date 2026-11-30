@@ -108,9 +108,6 @@ class VideoExporter(private val context: Context) {
     ): android.net.Uri {
         require(!timeline.isEmpty) { "편집할 영상이 없습니다." }
         require(timeline.clips.all { it.durationUs >= 100_000L }) { "저장할 영상 구간은 0.1초 이상이어야 합니다." }
-        ExportInputPreflight.inspect(context, timeline, checkSamples = false)?.let {
-            throw ExportInputException(it, timeline.clips.size)
-        }
         val startedAt = SystemClock.elapsedRealtime()
         var diagnostics = ExportDiagnostics()
         suspend fun showDiagnostics() {
@@ -134,6 +131,9 @@ class VideoExporter(private val context: Context) {
         if ((outputPlan != null || hasEffects) && exportMode == ExportMode.FAST_ONLY) {
             throw ReencodeRequiredException(
                 "화면 비율·크롭 또는 출력 품질을 변경하려면 재인코딩 동의가 필요합니다.")
+        }
+        ExportInputPreflight.inspect(context, timeline, checkSamples = false)?.let {
+            throw ExportInputException(it, timeline.clips.size)
         }
         val originalDate = if (saveDateMode == SaveDateMode.ORIGINAL) {
             withContext(Dispatchers.IO) {

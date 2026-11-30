@@ -31,6 +31,9 @@ internal data class ExportInputFailure(val issue: ExportInputIssue, val clipInde
         if (clipCount > 1) "타임라인 ${clipIndex + 1}번 클립 · ${issue.explanation}" else issue.explanation
 }
 
+internal class ExportInputException(val failure: ExportInputFailure, clipCount: Int) :
+    IOException(failure.message(clipCount))
+
 /** Confirms observable blockers only; successful inspection does not guarantee export. */
 internal object ExportInputPreflight {
     private const val MAX_SAMPLE_BYTES = 256 * 1024

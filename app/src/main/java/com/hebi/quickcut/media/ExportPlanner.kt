@@ -81,12 +81,14 @@ object ExportPlanner {
             assessment = assessment.copy(explanation = assessment.explanation +
                 "\n선택한 위치로 자동 저장하면 저장 단계에서 부분 처리 가능 여부를 확인합니다.")
         }
-        val direct = assessment.directCopy && dateMode != SaveDateMode.ORIGINAL
+        val direct = assessment.directCopy
         val estimatedBytes = ExportStorage.estimateOutputBytes(context, timeline, direct)
         val space = ExportStorage.review(context, estimatedBytes, direct)
+        val datedCopyAdvisory = if (direct && dateMode == SaveDateMode.ORIGINAL)
+            "\n" + ExportStorage.DATED_COPY_STORAGE_ADVISORY else ""
         assessment.copy(
             explanation = assessment.explanation + "\n" + space.explanation +
-                if (space.shortage) " 현재 저장 공간이 부족합니다." else "",
+                (if (space.shortage) " 현재 저장 공간이 부족합니다." else "") + datedCopyAdvisory,
             estimatedOutputBytes = estimatedBytes,
             spaceShortage = space.shortage,
         )

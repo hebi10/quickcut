@@ -98,7 +98,13 @@ class VideoExportInstrumentedTest {
                 "A standard SDR H264/AAC fixture should use fast stream copy",
                 FastMp4Trimmer.prepare(context, clip),
             )
-            assertExport(context, EditTimeline(listOf(clip)), true)
+            val timeline = EditTimeline(listOf(clip))
+            val dated = ExportPlanner.analyze(context, timeline, SaveDateMode.ORIGINAL)
+            assertTrue(dated.directCopy)
+            assertEquals(ExportStorage.estimateOutputBytes(context, timeline, directWrite = true),
+                dated.estimatedOutputBytes)
+            assertTrue(dated.explanation.contains(ExportStorage.DATED_COPY_STORAGE_ADVISORY))
+            assertExport(context, timeline, true)
         }
     }
 

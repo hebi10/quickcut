@@ -84,6 +84,7 @@ import com.hebi.quickcut.editor.formatTime
 import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.media.ExportMode
 import com.hebi.quickcut.media.ExportStage
+import com.hebi.quickcut.media.ExportStorage
 import com.hebi.quickcut.media.MediaOperationDiagnostics
 import com.hebi.quickcut.ui.ClipThumbnail
 import com.hebi.quickcut.ui.CutChoice
@@ -448,6 +449,10 @@ internal fun BatchReviewDialog(
                                     style = MaterialTheme.typography.bodySmall, color = palette.secondaryAccent)
                                 overview.storageWarning?.let { warning ->
                                     Text(warning, style = MaterialTheme.typography.bodySmall, color = palette.warning)
+                                }
+                                if (overview.datedCopyStorageAdvisory) {
+                                    Text(ExportStorage.DATED_COPY_STORAGE_ADVISORY,
+                                        style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
                                 }
                             }
                         }

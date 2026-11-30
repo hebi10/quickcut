@@ -109,7 +109,7 @@ class VideoExporter(private val context: Context) {
         require(!timeline.isEmpty) { "편집할 영상이 없습니다." }
         require(timeline.clips.all { it.durationUs >= 100_000L }) { "저장할 영상 구간은 0.1초 이상이어야 합니다." }
         ExportInputPreflight.inspect(context, timeline, checkSamples = false)?.let {
-            throw IOException(it.message(timeline.clips.size))
+            throw ExportInputException(it, timeline.clips.size)
         }
         val startedAt = SystemClock.elapsedRealtime()
         var diagnostics = ExportDiagnostics()

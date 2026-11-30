@@ -87,7 +87,7 @@ class BatchRecoveryUiInstrumentedTest {
             compose.waitUntil(30_000L) {
                 compose.onAllNodesWithTag("batch-review-dialog").fetchSemanticsNodes().isNotEmpty()
             }
-            val reason = "같은 원본을 다시 선택해 주세요."
+            val reason = "설정으로 돌아가 목록에서 해당 항목을 뺀 뒤 같은 원본을 다시 선택해 주세요."
             compose.onNodeWithTag("batch-review-list").performScrollToNode(hasText(reason, substring = true))
             compose.onNodeWithText(reason, substring = true).assertExists()
             compose.onNodeWithTag("batch-review-list").performScrollToNode(hasText("전체 자동 저장"))

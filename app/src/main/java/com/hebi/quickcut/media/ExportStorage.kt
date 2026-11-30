@@ -91,6 +91,9 @@ internal object ExportStoragePolicy {
 
 /** Preflight is an estimate; filesystem/MediaStore write errors still propagate. */
 internal object ExportStorage {
+    const val DATED_COPY_STORAGE_ADVISORY =
+        "원본 날짜를 유지하는 직접 저장이 어려우면 임시 파일을 사용하므로 추가 공간이 필요할 수 있습니다."
+
     fun estimateOutputBytes(context: Context, timeline: EditTimeline, directWrite: Boolean): Long {
         val sizes = mutableMapOf<String, Long?>()
         val sources = timeline.clips.map { clip ->

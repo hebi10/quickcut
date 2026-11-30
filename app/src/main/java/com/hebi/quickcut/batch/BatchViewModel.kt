@@ -22,6 +22,9 @@ import com.hebi.quickcut.media.OriginalTimestamp
 import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.media.VideoExporter
 import com.hebi.quickcut.media.ExportAssessment
+import com.hebi.quickcut.media.ExportInputException
+import com.hebi.quickcut.media.ExportInputFailure
+import com.hebi.quickcut.media.ExportInputIssue
 import com.hebi.quickcut.media.ExportInputPreflight
 import com.hebi.quickcut.media.ExportPlanner
 import com.hebi.quickcut.media.ExportMode
@@ -83,6 +86,7 @@ data class BatchExportOverview(
     val unadjustableFiles: List<String>,
     val reviewedFiles: List<BatchReviewedFile> = emptyList(),
     val storageWarning: String? = null,
+    val datedCopyStorageAdvisory: Boolean = false,
 ) {
     val adjustedFast: Int get() = if (reviewedFiles.isEmpty()) fast + adjustments.size
         else reviewedFiles.count { !it.reencodeRequired && (it.fastAvailable || it.canRecommend) }
@@ -216,7 +220,7 @@ class BatchViewModel internal constructor(
                 is BatchPlan.Ready -> {
                     val issue = ExportInputPreflight.inspect(context, plan.timeline)
                     if (issue != null) {
-                        skip(file, issue.message(plan.timeline.clips.size))
+                        skip(file, batchInputFailureMessage(issue, plan.timeline.clips.size))
                         continue
                     }
                     val reencodeRequired = file.reencodeRefusal?.matches(
@@ -231,14 +235,14 @@ class BatchViewModel internal constructor(
                         onProgress = onFileProgress, deepCopyReview = targets.size <= 4)
                     val suggestion = assessment.suggestion?.takeIf { it.applyTo(plan.timeline) != null }
                     val alternativeSpace = if (assessment.spaceShortage && suggestion != null) {
-                        reviewAlternativeSpace(context, suggestion, dateMode)
+                        reviewAlternativeSpace(context, suggestion)
                     } else null
                     if (assessment.spaceShortage && alternativeSpace == null) {
                         skip(file, "현재 예상 저장 공간이 부족합니다. 공간을 확보한 뒤 다시 분석해 주세요.")
                         continue
                     }
                     storageItems += alternativeSpace ?: ExportSpaceItem(assessment.estimatedOutputBytes,
-                        directWrite = assessment.directCopy && dateMode != SaveDateMode.ORIGINAL)
+                        directWrite = assessment.directCopy)
                     reviewedFiles += BatchReviewedFile(file.uri, file.displayName, plan.timeline,
                         suggestion, assessment.fastAvailable, explanation = assessment.explanation,
                         reencodeRequired = reencodeRequired,
@@ -278,6 +282,7 @@ class BatchViewModel internal constructor(
             unadjustableFiles = unadjustableFiles,
             reviewedFiles = reviewedFiles.toList(),
             storageWarning = storageWarning,
+            datedCopyStorageAdvisory = dateMode == SaveDateMode.ORIGINAL && storageItems.any { it.directWrite },
         )
         pendingReview = ExportReview(overview, reviewedState, generation)
         return overview
@@ -286,14 +291,21 @@ class BatchViewModel internal constructor(
     private suspend fun reviewAlternativeSpace(
         context: Context,
         suggestion: FastCutSuggestion,
-        dateMode: SaveDateMode,
     ): ExportSpaceItem? = withContext(Dispatchers.IO) {
         val timeline = suggestion.adjusted
         val clip = timeline.clips.singleOrNull()
-        val direct = dateMode != SaveDateMode.ORIGINAL &&
-            clip != null && FastMp4Trimmer.prepare(context, clip) != null
+        val direct = clip != null && FastMp4Trimmer.prepare(context, clip) != null
         val bytes = ExportStorage.estimateOutputBytes(context, timeline, direct)
         ExportSpaceItem(bytes, direct).takeUnless { ExportStorage.review(context, bytes, direct).shortage }
+    }
+
+    private fun batchInputFailureMessage(failure: ExportInputFailure, clipCount: Int): String {
+        val reselect = "설정으로 돌아가 목록에서 해당 항목을 뺀 뒤 같은 원본을 다시 선택해 주세요."
+        return when (failure.issue) {
+            ExportInputIssue.MISSING -> "원본 영상을 읽을 수 없습니다. $reselect"
+            ExportInputIssue.PERMISSION -> "원본 영상의 읽기 권한을 사용할 수 없습니다. $reselect"
+            else -> failure.message(clipCount)
+        }
     }
 
     fun isReviewCurrent(overview: BatchExportOverview, retryOnly: Boolean): Boolean {
@@ -981,9 +993,12 @@ class BatchViewModel internal constructor(
                                 }
                                 throw cancelled
                             } catch (failure: Exception) {
+                                val message = if (failure is ExportInputException) {
+                                    batchInputFailureMessage(failure.failure, timeline.clips.size)
+                                } else exportFailureMessage(failure)
                                 update(row.uri) {
                                     it.copy(status=BatchFileStatus.FAILED,progress=null,
-                                        reason=exportFailureMessage(failure) +
+                                        reason=message +
                                             diagnostics.explanation().let { text -> if (text.isBlank()) "" else "\n$text" })
                                 }
                             } finally {

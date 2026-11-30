@@ -30,6 +30,9 @@ internal data class ExportSpaceRequirements(
             (galleryAvailableBytes == null || galleryAvailableBytes >= sharedBytes)
 }
 
+internal data class ExportSpaceItem(val outputBytes: Long, val directWrite: Boolean)
+internal data class ExportSpaceReview(val explanation: String, val shortage: Boolean)
+
 internal object ExportStoragePolicy {
     private const val SPACE_RESERVE_BYTES = 16L * 1024L * 1024L
     private const val MIN_ESTIMATED_OUTPUT_BYTES = 1024L * 1024L
@@ -43,6 +46,21 @@ internal object ExportStoragePolicy {
             !sharedVolume -> 0L
             directWrite -> galleryBytes
             else -> saturatedAdd(saturatedAdd(outputBytes, outputBytes), SPACE_RESERVE_BYTES)
+        }
+        return ExportSpaceRequirements(cacheBytes, galleryBytes, sharedBytes)
+    }
+
+    fun batchRequirements(items: List<ExportSpaceItem>, sharedVolume: Boolean): ExportSpaceRequirements {
+        var savedBytes = 0L
+        var cacheBytes = 0L
+        var galleryBytes = 0L
+        var sharedBytes = 0L
+        for (item in items) {
+            val current = requirements(item.outputBytes, item.directWrite, sharedVolume)
+            cacheBytes = maxOf(cacheBytes, current.cacheBytes)
+            galleryBytes = maxOf(galleryBytes, saturatedAdd(savedBytes, current.galleryBytes))
+            if (sharedVolume) sharedBytes = maxOf(sharedBytes, saturatedAdd(savedBytes, current.sharedBytes))
+            savedBytes = saturatedAdd(savedBytes, item.outputBytes)
         }
         return ExportSpaceRequirements(cacheBytes, galleryBytes, sharedBytes)
     }
@@ -92,11 +110,19 @@ internal object ExportStorage {
         }
     }
 
-    fun explanation(context: Context, outputBytes: Long, directWrite: Boolean): String {
+    fun review(context: Context, outputBytes: Long, directWrite: Boolean): ExportSpaceReview {
         val available = availableStorage(context)
         val required = ExportStoragePolicy.requirements(outputBytes, directWrite, available.sharedVolume)
-        val shortage = if (required.fits(available.cacheBytes, available.galleryBytes)) "" else " 현재 저장 공간이 부족합니다."
-        return explanation(outputBytes, required, directWrite) + shortage
+        return ExportSpaceReview(explanation(outputBytes, required, directWrite),
+            shortage = !required.fits(available.cacheBytes, available.galleryBytes))
+    }
+
+    fun batchWarning(context: Context, items: List<ExportSpaceItem>): String? {
+        if (items.isEmpty()) return null
+        val available = availableStorage(context)
+        val required = ExportStoragePolicy.batchRequirements(items, available.sharedVolume)
+        if (required.fits(available.cacheBytes, available.galleryBytes)) return null
+        return "처음 검토한 전체 영상을 저장할 예상 공간이 부족합니다. 일부 영상을 제외하거나 공간을 확보해 주세요."
     }
 
     private fun explanation(outputBytes: Long, required: ExportSpaceRequirements, directWrite: Boolean): String {

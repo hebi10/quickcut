@@ -21,9 +21,15 @@ import com.hebi.quickcut.media.OriginalMediaDates
 import com.hebi.quickcut.media.OriginalTimestamp
 import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.media.VideoExporter
+import com.hebi.quickcut.media.ExportAssessment
+import com.hebi.quickcut.media.ExportInputPreflight
 import com.hebi.quickcut.media.ExportPlanner
 import com.hebi.quickcut.media.ExportMode
+import com.hebi.quickcut.media.ExportSpaceItem
 import com.hebi.quickcut.media.ExportStage
+import com.hebi.quickcut.media.ExportStorage
+import com.hebi.quickcut.media.FastCutSuggestion
+import com.hebi.quickcut.media.FastMp4Trimmer
 import com.hebi.quickcut.media.ExportReport
 import com.hebi.quickcut.media.ExportDiagnostics
 import com.hebi.quickcut.media.ReencodeRequiredException
@@ -76,6 +82,7 @@ data class BatchExportOverview(
     val adjustments: List<BatchStartAdjustment>,
     val unadjustableFiles: List<String>,
     val reviewedFiles: List<BatchReviewedFile> = emptyList(),
+    val storageWarning: String? = null,
 ) {
     val adjustedFast: Int get() = if (reviewedFiles.isEmpty()) fast + adjustments.size
         else reviewedFiles.count { !it.reencodeRequired && (it.fastAvailable || it.canRecommend) }
@@ -186,50 +193,64 @@ class BatchViewModel internal constructor(
         val adjustments = mutableListOf<BatchStartAdjustment>()
         val unadjustableFiles = mutableListOf<String>()
         val reviewedFiles = mutableListOf<BatchReviewedFile>()
+        val storageItems = mutableListOf<ExportSpaceItem>()
+        fun skip(file: BatchFile, reason: String, summaryReason: String = reason) {
+            skipped++
+            skippedFiles += file.displayName + " · " + summaryReason
+            reviewedFiles += BatchReviewedFile(file.uri, file.displayName, null, unavailableReason = reason)
+        }
         for ((index, file) in targets.withIndex()) {
+            currentCoroutineContext().ensureActive()
             onProgress(index + 1, targets.size)
             onFileProgress(null)
             if (file.durationMs < 100L) {
-                skipped++
-                val reason = file.reason ?: "영상 정보를 읽을 수 없습니다."
-                skippedFiles += file.displayName + " · " + reason
-                reviewedFiles += BatchReviewedFile(file.uri, file.displayName, null, unavailableReason = reason)
+                skip(file, file.reason ?: "영상 정보를 읽을 수 없습니다.")
                 continue
             }
             if (dateMode == SaveDateMode.ORIGINAL && file.originalDate == null) {
-                skipped++
-                skippedFiles += file.displayName + " · 원본 날짜 없음"
-                reviewedFiles += BatchReviewedFile(file.uri, file.displayName, null,
-                    unavailableReason = "원본 날짜가 없어 건너뛰었습니다.")
+                skip(file, "원본 날짜가 없어 건너뛰었습니다.", "원본 날짜 없음")
                 continue
             }
             when (val plan = template.plan(file)) {
-                is BatchPlan.Skip -> {
-                    skipped++
-                    skippedFiles += file.displayName + " · " + plan.reason
-                    reviewedFiles += BatchReviewedFile(file.uri, file.displayName, null,
-                        unavailableReason = plan.reason)
-                }
+                is BatchPlan.Skip -> skip(file, plan.reason)
                 is BatchPlan.Ready -> {
-                    if (file.reencodeRefusal?.matches(plan.timeline, dateMode.name, file.originalDate?.epochMs) == true) {
-                        val explanation = "이 구간은 고속 저장할 수 없습니다. 원래 구간을 저장하려면 인코딩을 허용해 주세요."
-                        reviewedFiles += BatchReviewedFile(file.uri, file.displayName, plan.timeline,
-                            explanation = explanation, reencodeRequired = true)
-                        encoded++
-                        encodingFiles += file.displayName + " · " + explanation
-                        unadjustableFiles += file.displayName + " · " + explanation
+                    val issue = ExportInputPreflight.inspect(context, plan.timeline)
+                    if (issue != null) {
+                        skip(file, issue.message(plan.timeline.clips.size))
                         continue
                     }
-                    val assessment = ExportPlanner.analyze(context, plan.timeline, dateMode,
+                    val reencodeRequired = file.reencodeRefusal?.matches(
+                        plan.timeline, dateMode.name, file.originalDate?.epochMs
+                    ) == true
+                    val assessment = if (reencodeRequired) withContext(Dispatchers.IO) {
+                        val bytes = ExportStorage.estimateOutputBytes(context, plan.timeline, directWrite = false)
+                        val space = ExportStorage.review(context, bytes, directWrite = false)
+                        ExportAssessment(false, "이 구간은 고속 저장할 수 없습니다. 원래 구간을 저장하려면 인코딩을 허용해 주세요.\n" +
+                            space.explanation, estimatedOutputBytes = bytes, spaceShortage = space.shortage)
+                    } else ExportPlanner.analyze(context, plan.timeline, dateMode,
                         onProgress = onFileProgress, deepCopyReview = targets.size <= 4)
                     val suggestion = assessment.suggestion?.takeIf { it.applyTo(plan.timeline) != null }
+                    val alternativeSpace = if (assessment.spaceShortage && suggestion != null) {
+                        reviewAlternativeSpace(context, suggestion, dateMode)
+                    } else null
+                    if (assessment.spaceShortage && alternativeSpace == null) {
+                        skip(file, "현재 예상 저장 공간이 부족합니다. 공간을 확보한 뒤 다시 분석해 주세요.")
+                        continue
+                    }
+                    storageItems += alternativeSpace ?: ExportSpaceItem(assessment.estimatedOutputBytes,
+                        directWrite = assessment.directCopy && dateMode != SaveDateMode.ORIGINAL)
                     reviewedFiles += BatchReviewedFile(file.uri, file.displayName, plan.timeline,
-                        suggestion, assessment.fastAvailable, explanation = assessment.explanation)
+                        suggestion, assessment.fastAvailable, explanation = assessment.explanation,
+                        reencodeRequired = reencodeRequired,
+                        exactUnavailableReason = if (alternativeSpace == null) null
+                            else "정확한 위치로 저장할 예상 공간이 부족합니다. 추천 위치로 저장하거나 공간을 확보해 주세요.")
                     if (assessment.fastAvailable) {
                         fast++
                     } else {
-                        encoded++
-                        encodingFiles += file.displayName + " · " + assessment.explanation
+                        if (alternativeSpace == null) {
+                            encoded++
+                            encodingFiles += file.displayName + " · " + assessment.explanation
+                        }
                         val adjustment = BatchFastAdjustmentPolicy.fromSuggestion(
                             file.displayName, suggestion,
                         )
@@ -241,12 +262,13 @@ class BatchViewModel internal constructor(
                 }
             }
         }
+        val storageWarning = withContext(Dispatchers.IO) { ExportStorage.batchWarning(context, storageItems) }
         check(generation == reviewGeneration && reviewedState == reviewState(retryOnly) &&
             !isRecovering && !isImporting && !isRunning) {
             "분석 중 설정이나 파일이 변경됐습니다. 저장 방식을 다시 분석해 주세요."
         }
         val overview = BatchExportOverview(
-            ready = fast + encoded,
+            ready = reviewedFiles.count { it.requested != null },
             fast = fast,
             needsEncoding = encoded,
             skipped = skipped,
@@ -255,9 +277,23 @@ class BatchViewModel internal constructor(
             adjustments = adjustments,
             unadjustableFiles = unadjustableFiles,
             reviewedFiles = reviewedFiles.toList(),
+            storageWarning = storageWarning,
         )
         pendingReview = ExportReview(overview, reviewedState, generation)
         return overview
+    }
+
+    private suspend fun reviewAlternativeSpace(
+        context: Context,
+        suggestion: FastCutSuggestion,
+        dateMode: SaveDateMode,
+    ): ExportSpaceItem? = withContext(Dispatchers.IO) {
+        val timeline = suggestion.adjusted
+        val clip = timeline.clips.singleOrNull()
+        val direct = dateMode != SaveDateMode.ORIGINAL &&
+            clip != null && FastMp4Trimmer.prepare(context, clip) != null
+        val bytes = ExportStorage.estimateOutputBytes(context, timeline, direct)
+        ExportSpaceItem(bytes, direct).takeUnless { ExportStorage.review(context, bytes, direct).shortage }
     }
 
     fun isReviewCurrent(overview: BatchExportOverview, retryOnly: Boolean): Boolean {
@@ -308,7 +344,8 @@ class BatchViewModel internal constructor(
         val choices = overview.reviewedFiles.associate { file ->
             file.uri to when {
                 file.requested == null -> BatchExportChoice.SKIP
-                exportMode == ExportMode.ALLOW_REENCODE || (file.fastAvailable && !file.reencodeRequired) -> BatchExportChoice.EXACT
+                file.canSaveExact && (exportMode == ExportMode.ALLOW_REENCODE ||
+                    (file.fastAvailable && !file.reencodeRequired)) -> BatchExportChoice.EXACT
                 adjustStarts && file.canRecommend -> BatchExportChoice.RECOMMENDED
                 else -> BatchExportChoice.SKIP
             }

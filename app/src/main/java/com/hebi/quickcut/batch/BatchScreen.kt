@@ -350,7 +350,7 @@ fun BatchScreen(
             title = { QuickCutDialogHeading("저장할 영상 확인 중") },
             text = {
                 Text(
-                    "키프레임과 자르기 설정을 확인하고 있습니다. 긴 영상은 분석에 시간이 걸릴 수 있습니다." +
+                    "원본 접근, 선택 구간과 저장 방식을 확인하고 있습니다. 긴 영상은 분석에 시간이 걸릴 수 있습니다." +
                         (if (inspectedTotal > 0) " ($inspectedCount / $inspectedTotal)" else "") +
                         (inspectedPercent?.let { " · 현재 영상 $it%" } ?: "")
                 )
@@ -411,6 +411,7 @@ internal fun BatchReviewDialog(
     val recommendedCount = choices.values.count { it == BatchExportChoice.RECOMMENDED }
     val skippedCount = choices.values.count { it == BatchExportChoice.SKIP }
     val saveCount = exactCount + recommendedCount
+    val automaticCount = overview.reviewedFiles.count { it.canSaveExact }
     Dialog(onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -445,6 +446,9 @@ internal fun BatchReviewDialog(
                                     style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
                                 Text("저장 가능 ${overview.ready}개 · 저장 불가 ${overview.skipped}개",
                                     style = MaterialTheme.typography.bodySmall, color = palette.secondaryAccent)
+                                overview.storageWarning?.let { warning ->
+                                    Text(warning, style = MaterialTheme.typography.bodySmall, color = palette.warning)
+                                }
                             }
                         }
                         items(overview.reviewedFiles, key = { it.uri }) { file ->
@@ -456,9 +460,9 @@ internal fun BatchReviewDialog(
                         }
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("전체 자동 저장: 파일별 선택과 관계없이 저장 가능한 영상을 정확한 구간으로 처리합니다.",
+                                Text("전체 자동 저장: 파일별 선택과 관계없이 정확한 위치로 저장할 수 있는 ${automaticCount}개를 처리합니다.",
                                     color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
-                                OutlinedButton(onClick = onAutomatic, enabled = overview.ready > 0,
+                                OutlinedButton(onClick = onAutomatic, enabled = automaticCount > 0,
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = CutShape) {
                                     Text("전체 자동 저장")
                                 }
@@ -542,6 +546,9 @@ private fun BatchReviewFile(
             Text("정확한 위치로 고속 저장 가능", color = palette.secondaryText,
                 style = MaterialTheme.typography.bodySmall)
         }
+        file.exactUnavailableReason?.let { reason ->
+            Text(reason, color = palette.warning, style = MaterialTheme.typography.bodySmall)
+        }
         if (file.canRecommend) {
             val suggestion = checkNotNull(file.suggestion)
             Text(fastCutSuggestionText(suggestion), color = palette.secondaryText,
@@ -550,7 +557,7 @@ private fun BatchReviewFile(
                 FastCutPreview(suggestion)
             }
         } else if (file.requested != null && !file.fastAvailable) {
-            Text("추천 위치 없음 · 정확한 위치로 저장 가능합니다.",
+            Text("추천 위치 없음 · 정확한 위치로 저장을 시도할 수 있습니다.",
                 color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
         }
         if (file.reencodeRequired) {
@@ -559,7 +566,7 @@ private fun BatchReviewFile(
         }
         CutChoiceDropdown("저장 방식", choice, listOf(
             CutChoice(BatchExportChoice.EXACT,
-                if (file.reencodeRequired) "정확한 위치 · 영상 변환 허용" else "정확한 위치", file.requested != null),
+                if (file.reencodeRequired) "정확한 위치 · 영상 변환 허용" else "정확한 위치", file.canSaveExact),
             CutChoice(BatchExportChoice.RECOMMENDED, "추천 위치", file.canRecommend),
             CutChoice(BatchExportChoice.SKIP, "제외"),
         ), modifier = Modifier.testTag("batch-review-${file.uri}-choice"), onSelected = onChoice)

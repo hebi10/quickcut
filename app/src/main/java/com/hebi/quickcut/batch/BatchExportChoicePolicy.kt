@@ -16,7 +16,9 @@ data class BatchReviewedFile(
     val unavailableReason: String? = null,
     val explanation: String? = null,
     val reencodeRequired: Boolean = false,
+    val exactUnavailableReason: String? = null,
 ) {
+    val canSaveExact: Boolean get() = requested != null && exactUnavailableReason == null
     val canRecommend: Boolean get() = !reencodeRequired && requested != null &&
         requested.clips.isNotEmpty() && requested.clips.all { it.uri == uri } &&
         suggestion?.applyTo(requested) != null
@@ -37,9 +39,9 @@ data class BatchReviewedExport(
 object BatchExportChoicePolicy {
     fun defaults(files: List<BatchReviewedFile>): Map<String, BatchExportChoice> =
         files.associate { file -> file.uri to when {
-            file.requested == null -> BatchExportChoice.SKIP
             file.canRecommend -> BatchExportChoice.RECOMMENDED
-            else -> BatchExportChoice.EXACT
+            file.canSaveExact -> BatchExportChoice.EXACT
+            else -> BatchExportChoice.SKIP
         } }
 
     /** A missing/foreign entry or unsupported choice rejects the entire review. */
@@ -55,7 +57,7 @@ object BatchExportChoicePolicy {
             if (requested != null && (requested.isEmpty || requested.clips.any { it.uri != file.uri })) return null
             when (choice) {
                 BatchExportChoice.EXACT -> {
-                    requested ?: return null
+                    if (!file.canSaveExact || requested == null) return null
                     BatchReviewedExport(file.uri, choice, requested, requested, ExportMode.ALLOW_REENCODE)
                 }
                 BatchExportChoice.RECOMMENDED -> {
@@ -64,7 +66,7 @@ object BatchExportChoicePolicy {
                         file.suggestion!!.adjusted, ExportMode.FAST_ONLY)
                 }
                 BatchExportChoice.SKIP -> BatchReviewedExport(file.uri, choice, requested, null, null,
-                    file.unavailableReason ?: "사용자가 제외한 영상입니다.")
+                    file.unavailableReason ?: file.exactUnavailableReason ?: "사용자가 제외한 영상입니다.")
             }
         }
     }

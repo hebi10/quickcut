@@ -17,6 +17,8 @@ data class ExportAssessment(
     val suggestion: FastCutSuggestion? = null,
     val directCopy: Boolean = false,
     val lessTrimSuggestion: FastCutSuggestion? = null,
+    val estimatedOutputBytes: Long = 0L,
+    val spaceShortage: Boolean = false,
 ) {
     val suggestedStartMs: Long? get() {
         val review = suggestion ?: return null
@@ -81,9 +83,12 @@ object ExportPlanner {
         }
         val direct = assessment.directCopy && dateMode != SaveDateMode.ORIGINAL
         val estimatedBytes = ExportStorage.estimateOutputBytes(context, timeline, direct)
+        val space = ExportStorage.review(context, estimatedBytes, direct)
         assessment.copy(
-            explanation = assessment.explanation + "\n" +
-                ExportStorage.explanation(context, estimatedBytes, direct),
+            explanation = assessment.explanation + "\n" + space.explanation +
+                if (space.shortage) " 현재 저장 공간이 부족합니다." else "",
+            estimatedOutputBytes = estimatedBytes,
+            spaceShortage = space.shortage,
         )
     }
 

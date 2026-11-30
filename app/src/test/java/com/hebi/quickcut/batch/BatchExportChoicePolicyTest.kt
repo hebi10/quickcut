@@ -62,6 +62,20 @@ class BatchExportChoicePolicyTest {
         assertEquals("원본 날짜 없음", result[1].skipReason)
     }
 
+    @Test fun exactSpaceShortageDoesNotRejectAReviewedFastAlternative() {
+        val reason = "정확한 구간을 저장할 공간이 부족합니다."
+        val file = file(1).copy(exactUnavailableReason = reason)
+        assertEquals(BatchExportChoice.RECOMMENDED, BatchExportChoicePolicy.defaults(listOf(file))[file.uri])
+        assertNull(BatchExportChoicePolicy.resolve(listOf(file), mapOf(file.uri to BatchExportChoice.EXACT)))
+        val recommended = BatchExportChoicePolicy.resolve(listOf(file),
+            mapOf(file.uri to BatchExportChoice.RECOMMENDED))!!.single()
+        assertSame(file.suggestion!!.adjusted, recommended.timeline)
+        assertEquals(ExportMode.FAST_ONLY, recommended.exportMode)
+        val skipped = BatchExportChoicePolicy.resolve(listOf(file),
+            mapOf(file.uri to BatchExportChoice.SKIP))!!.single()
+        assertEquals(reason, skipped.skipReason)
+    }
+
     @Test fun unavailableRecommendationKeepsTheRequestedRangeAsDefault() {
         val noSuggestion = file(1, withSuggestion = false)
         val foreignSuggestion = file(2).copy(suggestion = file(3).suggestion)

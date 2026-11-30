@@ -1,12 +1,15 @@
 package com.hebi.quickcut.batch
 
 import android.app.Application
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
 import androidx.lifecycle.ViewModelStore
@@ -60,6 +63,41 @@ class BatchRecoveryUiInstrumentedTest {
         compose.waitUntil(10_000L) { !vm.isRecovering && !vm.hasUnresolvedRecovery }
         compose.runOnIdle { vm.clearNotification() }
         compose.onNodeWithTag("batch-recovery-retry").assertDoesNotExist()
+        checkUnavailableSourceAfterImport(vm)
+    }
+
+    private fun checkUnavailableSourceAfterImport(vm: BatchViewModel) {
+        val source = File.createTempFile("batch_review_input_", ".mp4", context.cacheDir)
+        val moved = File(source.parentFile, source.name + ".moved")
+        try {
+            InstrumentationRegistry.getInstrumentation().context.assets.open("quickcut_fixture.mp4").use { input ->
+                source.outputStream().use { output -> input.copyTo(output) }
+            }
+            compose.runOnIdle {
+                vm.draftName = "원본 다시 확인"
+                vm.draftMode = BatchClipMode.KEEP_FIRST
+                vm.draftLeadingSeconds = "1"
+                vm.saveDateMode = SaveDateMode.CURRENT
+                vm.addVideos(context, listOf(Uri.fromFile(source)))
+            }
+            compose.waitUntil(30_000L) { !vm.isImporting && vm.files.size == 1 }
+            compose.runOnIdle { check(vm.files.single().durationMs > 0) }
+            check(source.renameTo(moved))
+            compose.onNodeWithText("일괄 저장").performScrollTo().performClick()
+            compose.waitUntil(30_000L) {
+                compose.onAllNodesWithTag("batch-review-dialog").fetchSemanticsNodes().isNotEmpty()
+            }
+            val reason = "설정으로 돌아가 목록에서 해당 항목을 뺀 뒤 같은 원본을 다시 선택해 주세요."
+            compose.onNodeWithTag("batch-review-list").performScrollToNode(hasText(reason, substring = true))
+            compose.onNodeWithText(reason, substring = true).assertExists()
+            compose.onNodeWithTag("batch-review-list").performScrollToNode(hasText("전체 자동 저장"))
+            compose.onNodeWithText("전체 자동 저장").assertIsNotEnabled()
+            compose.runOnIdle { check(vm.files.single().savedOutputUri == null) }
+            check(moved.exists())
+        } finally {
+            source.delete()
+            moved.delete()
+        }
     }
 
     @Test fun fileDiagnosticLinkRetainsOperationTargetWhenRecentHistoryIsMissing() {

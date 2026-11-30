@@ -64,4 +64,29 @@ class ExportStorageTest {
         assertEquals(Long.MAX_VALUE, required.sharedBytes)
         assertFalse(required.fits(1_000_000_000L, 1_000_000_000L))
     }
+
+    @Test
+    fun batchSpaceIncludesSavedOutputsAndOnlyTheCurrentStagingFile() {
+        val staged = ExportSpaceItem(100_000_000L, directWrite = false)
+        val direct = ExportSpaceItem(50_000_000L, directWrite = true)
+        val required = ExportStoragePolicy.batchRequirements(listOf(direct, staged), sharedVolume = true)
+        assertEquals(116_777_216L, required.cacheBytes)
+        assertEquals(166_777_216L, required.galleryBytes)
+        assertEquals(266_777_216L, required.sharedBytes)
+        assertFalse(required.fits(200_000_000L, 200_000_000L))
+        assertEquals(216_777_216L,
+            ExportStoragePolicy.batchRequirements(listOf(staged, direct), sharedVolume = true).sharedBytes)
+        assertEquals(0L,
+            ExportStoragePolicy.batchRequirements(listOf(direct, staged), sharedVolume = false).sharedBytes)
+    }
+
+    @Test
+    fun queueSpaceSaturatesAndAnEmptySelectionNeedsNoSpace() {
+        val largest = ExportSpaceItem(Long.MAX_VALUE, directWrite = false)
+        val required = ExportStoragePolicy.batchRequirements(listOf(largest, largest), sharedVolume = true)
+        assertEquals(Long.MAX_VALUE, required.sharedBytes)
+        assertEquals(Long.MAX_VALUE, required.galleryBytes)
+        assertEquals(ExportSpaceRequirements(0, 0, 0),
+            ExportStoragePolicy.batchRequirements(emptyList(), sharedVolume = true))
+    }
 }

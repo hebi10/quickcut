@@ -17,6 +17,7 @@ import com.hebi.quickcut.media.MediaReader
 import com.hebi.quickcut.media.VideoExporter
 import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.media.ExportAssessment
+import com.hebi.quickcut.media.ExportInputPreflight
 import com.hebi.quickcut.media.ExportMode
 import com.hebi.quickcut.media.ExportPlanner
 import com.hebi.quickcut.media.ExportQualityInspector
@@ -870,6 +871,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             var status = "실패"
             var failure: Throwable? = null
             try {
+                val issue = ExportInputPreflight.inspect(app, requested)
+                if (issue != null) {
+                    val message = issue.message(requested.clips.size)
+                    failure = java.io.IOException(message)
+                    if (page == QuickCutPage.EDITOR && timeline == requested) reportError(message)
+                    return@launch
+                }
                 val assessment = if (quality.isAutomatic) {
                     ExportPlanner.analyze(app, requested, dateMode,
                         onProgress = { inspectionProgress = it })
@@ -880,6 +888,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     )
                     ExportAssessment(false, "선택한 출력: ${plan.detail}\n" +
                         "선택한 화질을 적용하기 위해 영상을 재인코딩합니다.")
+                }
+                if (assessment.spaceShortage && assessment.suggestion == null && assessment.lessTrimSuggestion == null) {
+                    val message = "현재 예상 저장 공간이 부족합니다. 공간을 확보한 뒤 다시 분석해 주세요."
+                    failure = java.io.IOException(message)
+                    if (page == QuickCutPage.EDITOR && timeline == requested) reportError(message)
+                    return@launch
                 }
                 status = "완료"
                 if (page != QuickCutPage.EDITOR || timeline != requested) return@launch

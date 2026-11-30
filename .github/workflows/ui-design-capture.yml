@@ -156,28 +156,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -no-metrics -partition-size 2048
           disable-animations: true
           # Preserve the test's failure while pulling any evidence before shutdown.
-          script: >-
-            bash -c 'set +e;
-            if [[ "$CAPTURE_SCOPE" == home ]]; then
-              tests=com.hebi.quickcut.ui.ThemeModeInstrumentedTest;
-            else
-              tests=com.hebi.quickcut.ui.EditorDesignInstrumentedTest,com.hebi.quickcut.ui.TrimInputInstrumentedTest#narrowQuickTrimWithLargeFontKeepsSaveOptionsReachable,com.hebi.quickcut.ui.TrimInputInstrumentedTest#landscapeQuickTrimWithLargeFontKeepsSaveOptionsReachable;
-            fi;
-            gradle --no-daemon :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$tests";
-            test_status=$?;
-            if [[ "$CAPTURE_SCOPE" == home ]]; then
-              mkdir -p quickcut-design-review;
-              pull_status=$?;
-              for file in theme_light_home.png theme_dark_home.png; do
-                adb exec-out run-as com.hebi.quickcut cat "files/design-review/$file" > "quickcut-design-review/$file" || pull_status=$?;
-                [[ -s "quickcut-design-review/$file" ]] || pull_status=1;
-              done;
-            else
-              adb pull /data/local/tmp/quickcut-design-review quickcut-design-review;
-              pull_status=$?;
-            fi;
-            if [[ "$test_status" -ne 0 ]]; then exit "$test_status"; fi;
-            exit "$pull_status"'
+          script: bash scripts/android-focused-ui-capture.sh
       - name: Upload focused design screenshots
         if: always()
         uses: actions/upload-artifact@v4

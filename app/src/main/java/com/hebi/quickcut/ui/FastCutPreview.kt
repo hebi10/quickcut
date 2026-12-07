@@ -44,17 +44,26 @@ import kotlinx.coroutines.withContext
 
 /** Preview owns no editor state: looking, playing or closing cannot approve a cut. */
 @Composable
-internal fun FastCutPreview(suggestion: FastCutSuggestion) {
+internal fun FastCutPreview(
+    suggestion: FastCutSuggestion,
+    comparisonLabel: String = "미리보기 · 요청/추천 비교",
+    requestedLabel: String = "요청",
+    adjustedLabel: String = "추천",
+) {
     var expanded by remember(suggestion) { mutableStateOf(false) }
     OutlinedButton(onClick = { expanded = !expanded }, shape = CutShape) {
-        Text(if (expanded) "미리보기 닫기" else "미리보기 · 요청/추천 비교")
+        Text(if (expanded) "미리보기 닫기" else comparisonLabel)
     }
-    if (expanded) FastCutPreviewContent(suggestion)
+    if (expanded) FastCutPreviewContent(suggestion, requestedLabel, adjustedLabel)
 }
 
 @OptIn(UnstableApi::class, ExperimentalApi::class)
 @Composable
-private fun FastCutPreviewContent(suggestion: FastCutSuggestion) {
+private fun FastCutPreviewContent(
+    suggestion: FastCutSuggestion,
+    requestedLabel: String,
+    adjustedLabel: String,
+) {
     val palette = LocalCutPalette.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -140,17 +149,17 @@ private fun FastCutPreviewContent(suggestion: FastCutSuggestion) {
             TextButton(onClick = { selectedIndex++ }, enabled = selectedIndex < targets.lastIndex) { Text("다음") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BoundaryFrame("요청", suggestion.requested, target, previewActive, Modifier.weight(1f))
-            BoundaryFrame("추천", suggestion.adjusted, target, previewActive, Modifier.weight(1f))
+            BoundaryFrame(requestedLabel, suggestion.requested, target, previewActive, Modifier.weight(1f))
+            BoundaryFrame(adjustedLabel, suggestion.adjusted, target, previewActive, Modifier.weight(1f))
         }
         Text("위 이미지는 경계 시각에 가장 가까운 화면입니다. 아래 재생으로 실제 남길 구간을 확인하세요.",
             style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { play(suggestion.requested, "요청 위치") }, modifier = Modifier.weight(1f), shape = CutShape) {
-                Text("요청 재생")
+            OutlinedButton(onClick = { play(suggestion.requested, requestedLabel) }, modifier = Modifier.weight(1f), shape = CutShape) {
+                Text("$requestedLabel 재생")
             }
-            OutlinedButton(onClick = { play(suggestion.adjusted, "추천 위치") }, modifier = Modifier.weight(1f), shape = CutShape) {
-                Text("추천 재생")
+            OutlinedButton(onClick = { play(suggestion.adjusted, adjustedLabel) }, modifier = Modifier.weight(1f), shape = CutShape) {
+                Text("$adjustedLabel 재생")
             }
         }
         if (playingLabel != null) {

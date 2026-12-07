@@ -76,6 +76,38 @@ class BatchExportChoicePolicyTest {
         assertEquals(reason, skipped.skipReason)
     }
 
+    @Test fun exactBatchShortcutKeepsRequestedCutsAndSkipsFilesWithoutAnExactOption() {
+        val adjustable = file(1)
+        val reencode = file(2).copy(reencodeRequired = true)
+        val fastOnly = file(3).copy(exactUnavailableReason = "저장 공간이 부족합니다.")
+        val files = listOf(adjustable, reencode, fastOnly)
+
+        val choices = BatchExportChoicePolicy.shortcutChoices(files, ExportMode.ALLOW_REENCODE)
+
+        assertEquals(mapOf(
+            adjustable.uri to BatchExportChoice.EXACT,
+            reencode.uri to BatchExportChoice.EXACT,
+            fastOnly.uri to BatchExportChoice.SKIP,
+        ), choices)
+    }
+
+    @Test fun fastBatchShortcutDistinguishesUnchangedCutsFromAdjustedAndExcludedFiles() {
+        val unchanged = file(1, withSuggestion = false).copy(fastAvailable = true)
+        val adjustable = file(2).copy(exactUnavailableReason = "저장 공간이 부족합니다.")
+        val reencode = file(3).copy(reencodeRequired = true, fastAvailable = true)
+        val unavailable = file(4).copy(requested = null)
+        val files = listOf(unchanged, adjustable, reencode, unavailable)
+
+        val choices = BatchExportChoicePolicy.shortcutChoices(files, ExportMode.FAST_ONLY, adjustStarts = true)
+
+        assertEquals(mapOf(
+            unchanged.uri to BatchExportChoice.EXACT,
+            adjustable.uri to BatchExportChoice.RECOMMENDED,
+            reencode.uri to BatchExportChoice.SKIP,
+            unavailable.uri to BatchExportChoice.SKIP,
+        ), choices)
+    }
+
     @Test fun unavailableRecommendationKeepsTheRequestedRangeAsDefault() {
         val noSuggestion = file(1, withSuggestion = false)
         val foreignSuggestion = file(2).copy(suggestion = file(3).suggestion)

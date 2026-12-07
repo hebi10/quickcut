@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -278,14 +279,17 @@ class ExactBatchExportInstrumentedTest {
         showScreen()
         composeRule.onNodeWithText("일괄 저장").performClick()
         composeRule.waitUntil(30_000L) {
-            composeRule.onAllNodes(hasText("자동 저장 확인")).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasTestTag("batch-review-dialog")).fetchSemanticsNodes().isNotEmpty()
         }
-        // This source has sync frames at 2s and 4s. Exact automatic save must
-        // preserve the requested 3s boundary instead of choosing the 4s shortcut.
-        composeRule.onNodeWithText("고속 저장 가능한 영상만").assertDoesNotExist()
-        composeRule.onNodeWithText("위치 조정 후 고속 저장").assertDoesNotExist()
-        composeRule.onNodeWithTag("batch-review-list").performScrollToNode(hasText("전체 자동 저장"))
-        composeRule.onNodeWithText("전체 자동 저장").assertIsEnabled().performClick()
+        // This source has sync frames at 2s and 4s. Selecting the exact method
+        // must keep the 3s boundary once the user confirms the shared action.
+        val list = composeRule.onNodeWithTag("batch-review-list")
+        list.performScrollToNode(hasTestTag("batch-review-methods"))
+        composeRule.onNodeWithTag("batch-review-methods").performClick()
+        list.performScrollToNode(hasTestTag("batch-review-method-exact"))
+        composeRule.onNodeWithTag("batch-review-method-exact").assertIsEnabled().performClick()
+        composeRule.runOnIdle { assertFalse(model.isRunning) }
+        composeRule.onNodeWithTag("batch-review-submit").assertIsEnabled().performClick()
         composeRule.waitUntil(120_000L) { model.runState == BatchRunState.FINISHED }
 
         val row = model.files.single()

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -84,7 +83,6 @@ import com.hebi.quickcut.editor.formatTime
 import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.media.ExportMode
 import com.hebi.quickcut.media.ExportStage
-import com.hebi.quickcut.media.ExportStorage
 import com.hebi.quickcut.media.MediaOperationDiagnostics
 import com.hebi.quickcut.ui.ClipThumbnail
 import com.hebi.quickcut.ui.CutChoice
@@ -97,9 +95,7 @@ import com.hebi.quickcut.ui.CutShape
 import com.hebi.quickcut.ui.CutInfoSection
 import com.hebi.quickcut.ui.FirstVisitGuideBanner
 import com.hebi.quickcut.ui.exportReportText
-import com.hebi.quickcut.ui.FastCutPreview
 import com.hebi.quickcut.ui.ExportDiagnosticButton
-import com.hebi.quickcut.ui.fastCutSuggestionText
 import com.hebi.quickcut.ui.OriginalActionEnableDialog
 import kotlinx.coroutines.launch
 
@@ -330,6 +326,7 @@ fun BatchScreen(
         BatchReviewDialog(
             overview = overview,
             templateSummary = model.previewTemplate()?.let(BatchTimeInput::summary),
+            originalAction = model.originalAction,
             onDismiss = { pendingOverview = null },
             onSubmit = { choices ->
                 model.startReviewed(context, overview, pendingRetry, choices)
@@ -392,189 +389,6 @@ fun BatchScreen(
                 onApproveOriginals(model.originalCandidates, output, model.performedOriginalAction)
             }
         }
-    }
-}
-
-@Composable
-internal fun BatchReviewDialog(
-    overview: BatchExportOverview,
-    templateSummary: String?,
-    onDismiss: () -> Unit,
-    onSubmit: (Map<String, BatchExportChoice>) -> Unit,
-    onAutomatic: () -> Unit,
-    onRecommended: () -> Unit,
-) {
-    val palette = LocalCutPalette.current
-    var choices by remember(overview) {
-        mutableStateOf(BatchExportChoicePolicy.defaults(overview.reviewedFiles))
-    }
-    val exactCount = choices.values.count { it == BatchExportChoice.EXACT }
-    val recommendedCount = choices.values.count { it == BatchExportChoice.RECOMMENDED }
-    val skippedCount = choices.values.count { it == BatchExportChoice.SKIP }
-    val saveCount = exactCount + recommendedCount
-    val automaticCount = overview.reviewedFiles.count { it.canSaveExact }
-    Dialog(onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                .widthIn(max = 680.dp).fillMaxWidth().fillMaxHeight(0.94f).testTag("batch-review-dialog"),
-            color = palette.panel, contentColor = palette.primaryText,
-            shape = CutDialogShape,
-        ) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val footerMaxHeight = maxHeight * 0.45f
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("자동 저장 확인", style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold)
-                        Text("정확한 위치 $exactCount · 추천 위치 $recommendedCount · 제외 $skippedCount",
-                            style = MaterialTheme.typography.bodySmall, color = palette.secondaryAccent)
-                    }
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth().testTag("batch-review-list"),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        item {
-                            Column(Modifier.fillMaxWidth().background(palette.surface, CutShape)
-                                    .padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("저장 방식 확인", style = MaterialTheme.typography.titleSmall)
-                                templateSummary?.let {
-                                    Text(it, style = MaterialTheme.typography.bodyMedium)
-                                }
-                                Text("정확한 위치는 요청 구간을 유지하며, 필요하면 영상을 변환합니다.",
-                                    style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
-                                Text("추천 위치는 구간을 바꿔 변환을 줄입니다.",
-                                    style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
-                                Text("저장 가능 ${overview.ready}개 · 저장 불가 ${overview.skipped}개",
-                                    style = MaterialTheme.typography.bodySmall, color = palette.secondaryAccent)
-                                overview.storageWarning?.let { warning ->
-                                    Text(warning, style = MaterialTheme.typography.bodySmall, color = palette.warning)
-                                }
-                                if (overview.datedCopyStorageAdvisory) {
-                                    Text(ExportStorage.DATED_COPY_STORAGE_ADVISORY,
-                                        style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
-                                }
-                            }
-                        }
-                        items(overview.reviewedFiles, key = { it.uri }) { file ->
-                            BatchReviewFile(
-                                file = file,
-                                choice = choices.getValue(file.uri),
-                                onChoice = { choice -> choices = choices + (file.uri to choice) },
-                            )
-                        }
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("전체 자동 저장: 파일별 선택과 관계없이 정확한 위치로 저장할 수 있는 ${automaticCount}개를 처리합니다.",
-                                    color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
-                                OutlinedButton(onClick = onAutomatic, enabled = automaticCount > 0,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = CutShape) {
-                                    Text("전체 자동 저장")
-                                }
-                                if (overview.reviewedFiles.any { it.canRecommend }) {
-                                    Text("추천 위치를 일괄 적용하면 ${overview.adjustedFast}개를 고속 저장하고 " +
-                                        "${overview.adjustedSkips}개를 건너뜁니다. 소리는 필요할 때 변환합니다.",
-                                        color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                    }
-                    BoxWithConstraints(
-                        Modifier.fillMaxWidth().heightIn(max = footerMaxHeight)
-                            .verticalScroll(rememberScrollState())
-                            .background(palette.surface, CutShape).padding(10.dp).testTag("batch-review-footer"),
-                    ) {
-                        val useHorizontalActions = maxWidth / LocalDensity.current.fontScale >= 560.dp
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val recommendedAvailable = overview.reviewedFiles.any { it.canRecommend }
-                            if (useHorizontalActions) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (recommendedAvailable) BatchRecommendedButton(overview, Modifier.weight(1f), onRecommended)
-                                    BatchReviewSubmitButton(saveCount, overview.reviewedFiles.isNotEmpty(),
-                                        Modifier.weight(1f)) { onSubmit(choices.toMap()) }
-                                }
-                            } else {
-                                if (recommendedAvailable) BatchRecommendedButton(overview, Modifier.fillMaxWidth(), onRecommended)
-                                BatchReviewSubmitButton(saveCount, overview.reviewedFiles.isNotEmpty(),
-                                    Modifier.fillMaxWidth()) { onSubmit(choices.toMap()) }
-                            }
-                            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)) {
-                                Text("설정으로 돌아가기")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BatchRecommendedButton(overview: BatchExportOverview, modifier: Modifier, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = overview.adjustedFast > 0,
-        modifier = modifier.heightIn(min = 52.dp).testTag("batch-review-recommended-submit"), shape = CutShape) {
-        Text("추천 위치로 ${overview.adjustedFast}개 고속 저장")
-    }
-}
-
-@Composable
-private fun BatchReviewSubmitButton(saveCount: Int, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Button(onClick = onClick, enabled = enabled,
-        modifier = modifier.heightIn(min = 52.dp).testTag("batch-review-submit"),
-        shape = CutShape) {
-        Text(if (saveCount == 0) "전체 제외 적용" else "선택한 설정으로 ${saveCount}개 저장")
-    }
-}
-
-@Composable
-private fun BatchReviewFile(
-    file: BatchReviewedFile,
-    choice: BatchExportChoice,
-    onChoice: (BatchExportChoice) -> Unit,
-) {
-    val palette = LocalCutPalette.current
-    Column(Modifier.fillMaxWidth()
-        .background(palette.surface, CutPanelShape)
-        .border(1.dp, palette.border, CutPanelShape).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(file.displayName, fontWeight = FontWeight.SemiBold,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-        file.requested?.let { requested ->
-            Text("요청 구간 · " + requested.clips.joinToString(" + ") {
-                "${formatTime(it.startMs)}–${formatTime(it.endMs)}"
-            }, color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
-        }
-        if (file.unavailableReason != null) {
-            Text("저장 불가 · ${file.unavailableReason}", color = palette.secondaryText,
-                style = MaterialTheme.typography.bodySmall)
-        } else if (file.fastAvailable) {
-            Text("정확한 위치로 고속 저장 가능", color = palette.secondaryText,
-                style = MaterialTheme.typography.bodySmall)
-        }
-        file.exactUnavailableReason?.let { reason ->
-            Text(reason, color = palette.warning, style = MaterialTheme.typography.bodySmall)
-        }
-        if (file.canRecommend) {
-            val suggestion = checkNotNull(file.suggestion)
-            Text(fastCutSuggestionText(suggestion), color = palette.secondaryText,
-                style = MaterialTheme.typography.bodySmall)
-            Box(Modifier.fillMaxWidth().testTag("batch-review-${file.uri}-preview")) {
-                FastCutPreview(suggestion)
-            }
-        } else if (file.requested != null && !file.fastAvailable) {
-            Text("추천 위치 없음 · 정확한 위치로 저장을 시도할 수 있습니다.",
-                color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
-        }
-        if (file.reencodeRequired) {
-            Text("이 영상은 고속 저장을 완료할 수 없어 영상 변환이 필요합니다. 정확한 요청 구간을 유지하며 변환해 저장하거나 제외해 주세요.",
-                color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
-        }
-        CutChoiceDropdown("저장 방식", choice, listOf(
-            CutChoice(BatchExportChoice.EXACT,
-                if (file.reencodeRequired) "정확한 위치 · 영상 변환 허용" else "정확한 위치", file.canSaveExact),
-            CutChoice(BatchExportChoice.RECOMMENDED, "추천 위치", file.canRecommend),
-            CutChoice(BatchExportChoice.SKIP, "제외"),
-        ), modifier = Modifier.testTag("batch-review-${file.uri}-choice"), onSelected = onChoice)
     }
 }
 

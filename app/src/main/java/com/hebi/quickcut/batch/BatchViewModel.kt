@@ -247,7 +247,7 @@ class BatchViewModel internal constructor(
                         suggestion, assessment.fastAvailable, explanation = assessment.explanation,
                         reencodeRequired = reencodeRequired,
                         exactUnavailableReason = if (alternativeSpace == null) null
-                            else "정확한 위치로 저장할 예상 공간이 부족합니다. 추천 위치로 저장하거나 공간을 확보해 주세요.")
+                            else "설정한 구간 그대로 저장할 공간이 부족해요. 빠르게 저장을 선택하거나 공간을 확보해 주세요.")
                     if (assessment.fastAvailable) {
                         fast++
                     } else {
@@ -353,15 +353,7 @@ class BatchViewModel internal constructor(
             notification = "위치 조정 내용을 다시 분석하고 확인해 주세요."
             return
         }
-        val choices = overview.reviewedFiles.associate { file ->
-            file.uri to when {
-                file.requested == null -> BatchExportChoice.SKIP
-                file.canSaveExact && (exportMode == ExportMode.ALLOW_REENCODE ||
-                    (file.fastAvailable && !file.reencodeRequired)) -> BatchExportChoice.EXACT
-                adjustStarts && file.canRecommend -> BatchExportChoice.RECOMMENDED
-                else -> BatchExportChoice.SKIP
-            }
-        }
+        val choices = BatchExportChoicePolicy.shortcutChoices(overview.reviewedFiles, exportMode, adjustStarts)
         val resolved = BatchExportChoicePolicy.resolve(overview.reviewedFiles, choices)
         if (resolved == null) {
             invalidateReview()

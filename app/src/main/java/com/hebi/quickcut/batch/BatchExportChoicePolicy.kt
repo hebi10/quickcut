@@ -44,6 +44,20 @@ object BatchExportChoicePolicy {
             else -> BatchExportChoice.SKIP
         } }
 
+    fun shortcutChoices(
+        files: List<BatchReviewedFile>,
+        exportMode: ExportMode,
+        adjustStarts: Boolean = false,
+    ): Map<String, BatchExportChoice> = files.associate { file ->
+        file.uri to when {
+            file.requested == null -> BatchExportChoice.SKIP
+            file.canSaveExact && (exportMode == ExportMode.ALLOW_REENCODE ||
+                (file.fastAvailable && !file.reencodeRequired)) -> BatchExportChoice.EXACT
+            adjustStarts && file.canRecommend -> BatchExportChoice.RECOMMENDED
+            else -> BatchExportChoice.SKIP
+        }
+    }
+
     /** A missing/foreign entry or unsupported choice rejects the entire review. */
     fun resolve(
         files: List<BatchReviewedFile>,

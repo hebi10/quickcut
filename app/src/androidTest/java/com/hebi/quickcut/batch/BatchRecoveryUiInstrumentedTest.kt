@@ -3,7 +3,9 @@ package com.hebi.quickcut.batch
 import android.app.Application
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -12,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.lifecycle.ViewModelStore
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.quickcut.media.SaveDateMode
@@ -87,11 +90,18 @@ class BatchRecoveryUiInstrumentedTest {
             compose.waitUntil(30_000L) {
                 compose.onAllNodesWithTag("batch-review-dialog").fetchSemanticsNodes().isNotEmpty()
             }
+            val uri = vm.files.single().uri
+            val list = compose.onNodeWithTag("batch-review-list")
+            compose.onNodeWithText("저장 전 확인").assertIsDisplayed()
+            compose.onNodeWithTag("batch-review-$uri-details").assertDoesNotExist()
+            compose.onNodeWithTag("batch-review-submit").assertTextContains("모두 제외하고 마치기")
+            compose.onNodeWithText("지금 저장할 수 있는 영상이 없어요.").assertIsDisplayed()
             val reason = "설정으로 돌아가 목록에서 해당 항목을 뺀 뒤 같은 원본을 다시 선택해 주세요."
-            compose.onNodeWithTag("batch-review-list").performScrollToNode(hasText(reason, substring = true))
-            compose.onNodeWithText(reason, substring = true).assertExists()
-            compose.onNodeWithTag("batch-review-list").performScrollToNode(hasText("전체 자동 저장"))
-            compose.onNodeWithText("전체 자동 저장").assertIsNotEnabled()
+            compose.onNodeWithText(reason, substring = true).assertIsDisplayed()
+            list.performScrollToNode(hasTestTag("batch-review-methods"))
+            compose.onNodeWithTag("batch-review-methods").performClick()
+            list.performScrollToNode(hasTestTag("batch-review-method-exact"))
+            compose.onNodeWithTag("batch-review-method-exact").assertIsNotEnabled()
             compose.runOnIdle { check(vm.files.single().savedOutputUri == null) }
             check(moved.exists())
         } finally {

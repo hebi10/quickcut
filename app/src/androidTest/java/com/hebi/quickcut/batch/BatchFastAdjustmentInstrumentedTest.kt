@@ -18,9 +18,9 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -138,15 +138,21 @@ class BatchFastAdjustmentInstrumentedTest {
     @Test
     fun nonKeyframeBatchOffersExactSaveAndExplicitlyReviewedFastSave() {
         openReview()
-        composeRule.onNodeWithTag("batch-review-list").performScrollToNode(hasText("전체 자동 저장"))
-        composeRule.onNodeWithText("전체 자동 저장").assertIsEnabled()
-        composeRule.onNodeWithText("자동 저장 확인").assertIsDisplayed()
-        composeRule.onNodeWithText("고속 저장 가능한 영상만").assertDoesNotExist()
-        composeRule.onNodeWithText("위치 조정 후 고속 저장").assertDoesNotExist()
-        composeRule.onNodeWithText("추천 위치로 1개 고속 저장").assertIsEnabled()
-        composeRule.onNodeWithTag("batch-review-list").performScrollToNode(
-            hasText("총 1초가 추가로 삭제됩니다.", substring = true))
-        composeRule.onNodeWithText("총 1초가 추가로 삭제됩니다.", substring = true).assertExists()
+        val uri = model.files.single().uri
+        composeRule.onNodeWithText("저장 전 확인").assertIsDisplayed()
+        composeRule.onNodeWithTag("batch-review-$uri-details").assertDoesNotExist()
+        composeRule.onNodeWithTag("batch-review-method-fast").assertDoesNotExist()
+        composeRule.onNodeWithTag("batch-review-changed-files").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("batch-review-list").performScrollToNode(hasText("1초 더 잘", substring = true))
+        composeRule.onNodeWithText("1초 더 잘", substring = true).assertExists()
+
+        selectReviewMethod("fast")
+        reviewControl("batch-review-changed-files").assertIsDisplayed()
+        selectReviewMethod("exact")
+        composeRule.onNodeWithTag("batch-review-changed-files").assertDoesNotExist()
+        composeRule.onNodeWithTag("batch-review-submit").assertTextContains("영상 1개 저장")
+        selectReviewMethod("files")
+        reviewControl("batch-review-changed-files").assertIsDisplayed()
         composeRule.runOnIdle {
             assertFalse(model.isRunning)
             assertEquals("3", model.draftLeadingSeconds)
@@ -156,8 +162,8 @@ class BatchFastAdjustmentInstrumentedTest {
     @Test
     fun automaticReviewExplainsTheExactCutAndCanReturnToSettings() {
         openReview()
-        composeRule.onNode(hasText("각 영상의 앞 3초와 뒤 0초를 자릅니다.") and
-            hasAnyAncestor(isDialog())).assertExists()
+        composeRule.onNodeWithText("저장 전 확인").assertIsDisplayed()
+        composeRule.onNodeWithTag("batch-review-submit").assertTextContains("영상 1개 저장")
         composeRule.runOnIdle {
             assertFalse(model.isRunning)
             assertEquals("3", model.draftLeadingSeconds)
@@ -169,8 +175,12 @@ class BatchFastAdjustmentInstrumentedTest {
             }
             bitmap.recycle()
         }
+        reviewControl("batch-review-files").performClick()
+        val trimSummary = hasText("각 영상의 앞 3초와 뒤 0초를 자릅니다.")
+        composeRule.onNodeWithTag("batch-review-list").performScrollToNode(trimSummary)
+        composeRule.onNode(trimSummary and hasAnyAncestor(hasTestTag("batch-review-list"))).assertIsDisplayed()
         composeRule.onNodeWithText("설정으로 돌아가기").performClick()
-        composeRule.onNodeWithText("자동 저장 확인").assertDoesNotExist()
+        composeRule.onNodeWithText("저장 전 확인").assertDoesNotExist()
         assertFalse(model.isRunning)
         assertEquals(3_000L, model.previewTemplate()!!.leadingMs)
     }
@@ -240,13 +250,15 @@ class BatchFastAdjustmentInstrumentedTest {
                 QuickCutTheme { BatchReviewDialog(review.copy(reviewedFiles = listOf(file)), null, {}, {}, {}, {}) }
             }
         }
-        composeRule.onNodeWithTag("batch-review-list").performScrollToNode(
-            hasTestTag("batch-review-${file.uri}-choice"))
-        composeRule.onNodeWithTag("batch-review-${file.uri}-choice")
-            .assertTextContains("영상 변환 허용", substring = true).performClick()
-        composeRule.onNodeWithText("추천 위치").assertIsNotEnabled()
-        composeRule.onNodeWithText("정확한 위치 · 영상 변환 허용").assertIsEnabled().performClick()
-        composeRule.onNodeWithTag("batch-review-recommended-submit").assertDoesNotExist()
+        showReviewFile(file.uri)
+        val conversionNotice = "영상 변환이 필요해 시간이 더 걸릴 수 있어요."
+        composeRule.onNodeWithTag("batch-review-list").performScrollToNode(hasText(conversionNotice, substring = true))
+        composeRule.onNodeWithText(conversionNotice, substring = true).assertIsDisplayed()
+        reviewControl("batch-review-${file.uri}-choice")
+            .assertTextContains("설정한 구간 그대로", substring = true).performClick()
+        composeRule.onNodeWithText("빠르게 저장").assertIsNotEnabled()
+        composeRule.onNodeWithText("이 영상 저장 안 함").assertIsEnabled().performClick()
+        composeRule.onNodeWithTag("batch-review-changed-files").assertDoesNotExist()
         assertFalse(model.isRunning)
         assertTrue(model.files.single().savedOutputUri == null)
     }
@@ -260,17 +272,19 @@ class BatchFastAdjustmentInstrumentedTest {
                 QuickCutTheme { BatchReviewDialog(review, null, {}, {}, {}, {}) }
             }
         }
-        composeRule.onNodeWithTag("batch-review-submit").performScrollTo().assertIsDisplayed().assertIsEnabled()
-        // Both primary actions must remain visible together, outside the scrolling file list.
-        composeRule.onNodeWithTag("batch-review-recommended-submit").assertIsDisplayed().assertIsEnabled()
-        composeRule.onNode(hasTestTag("batch-review-recommended-submit") and
-            hasAnyAncestor(hasTestTag("batch-review-footer"))).assertExists()
-        composeRule.onNode(hasTestTag("batch-review-submit") and
-            hasAnyAncestor(hasTestTag("batch-review-footer"))).assertExists()
-        val exact = composeRule.onNodeWithTag("batch-review-submit").fetchSemanticsNode().boundsInRoot
-        val recommended = composeRule.onNodeWithTag("batch-review-recommended-submit").fetchSemanticsNode().boundsInRoot
-        assertFalse("Footer actions must not overlap", exact.overlaps(recommended))
+        val footer = hasAnyAncestor(hasTestTag("batch-review-footer"))
+        val submit = composeRule.onNode(hasTestTag("batch-review-submit") and footer)
+        val goBack = composeRule.onNode(hasText("설정으로 돌아가기") and footer)
+        submit.assertIsDisplayed().assertIsEnabled()
+        goBack.assertIsDisplayed().assertIsEnabled()
         captureBatchGeometry("review", "batch-review-dialog")
+
+        reviewControl("batch-review-methods").performClick()
+        reviewControl("batch-review-method-fast").assertIsDisplayed().assertIsEnabled()
+        submit.assertIsDisplayed().assertIsEnabled()
+        goBack.assertIsDisplayed().assertIsEnabled()
+        assertFalse("Footer actions must not overlap",
+            submit.fetchSemanticsNode().boundsInRoot.overlaps(goBack.fetchSemanticsNode().boundsInRoot))
         assertFalse(model.isRunning)
         assertTrue(model.files.single().savedOutputUri == null)
     }
@@ -371,10 +385,19 @@ class BatchFastAdjustmentInstrumentedTest {
     fun fileReviewStartsRecommendedAndAllowsAnExplicitSkip() {
         openReview()
         val uri = model.files.single().uri
-        composeRule.onNodeWithTag("batch-review-$uri-choice").performScrollTo().assertTextContains("추천 위치", substring = true)
-        composeRule.onNodeWithTag("batch-review-$uri-choice").performClick()
-        composeRule.onNodeWithText("제외").performClick()
-        composeRule.onNodeWithText("전체 제외 적용").performClick()
+        showReviewFile(uri)
+        reviewControl("batch-review-$uri-choice").assertTextContains("빠르게 저장", substring = true).performClick()
+        composeRule.onNodeWithText("이 영상 저장 안 함").performClick()
+        composeRule.onNodeWithTag("batch-review-submit").assertTextContains("모두 제외하고 마치기")
+        composeRule.onNodeWithTag("batch-review-changed-files").assertDoesNotExist()
+
+        selectReviewMethod("fast")
+        composeRule.onNodeWithTag("batch-review-submit").assertTextContains("영상 1개 저장")
+        val includedAgain = hasText("영상별로 제외했던 영상 1개도 저장해요.")
+        composeRule.onNodeWithTag("batch-review-list").performScrollToNode(includedAgain)
+        composeRule.onNode(includedAgain).assertIsDisplayed()
+        selectReviewMethod("files")
+        composeRule.onNodeWithTag("batch-review-submit").assertTextContains("모두 제외하고 마치기").performClick()
         composeRule.waitUntil(30_000L) { model.runState == BatchRunState.FINISHED }
         assertEquals(BatchFileStatus.SKIPPED, model.files.single().status)
         assertEquals("사용자가 제외한 영상입니다.", model.files.single().reason)
@@ -385,13 +408,12 @@ class BatchFastAdjustmentInstrumentedTest {
     fun previewDoesNotStartOrChangeTheRecommendedDefault() {
         openReview()
         val uri = model.files.single().uri
-        composeRule.onNodeWithTag("batch-review-list").performScrollToNode(
-            hasTestTag("batch-review-$uri-preview"))
-        composeRule.onNode(hasText("미리보기 · 요청/추천 비교") and
-            hasAnyAncestor(hasTestTag("batch-review-$uri-preview"))).performClick()
-        composeRule.onNodeWithTag("batch-review-list").performScrollToNode(
-            hasTestTag("batch-review-$uri-choice"))
-        composeRule.onNodeWithTag("batch-review-$uri-choice").assertTextContains("추천 위치", substring = true)
+        reviewControl("batch-review-changed-files").performClick()
+        val previewTag = "batch-review-$uri-preview"
+        reviewControl(previewTag)
+        composeRule.onNode(hasClickAction() and hasAnyAncestor(hasTestTag(previewTag)))
+            .performScrollTo().performClick()
+        reviewControl("batch-review-$uri-choice").assertTextContains("빠르게 저장", substring = true)
         composeRule.onNodeWithTag("batch-review-submit").assertIsEnabled()
         assertFalse(model.isRunning)
         assertTrue(model.files.single().savedOutputUri == null)
@@ -404,14 +426,16 @@ class BatchFastAdjustmentInstrumentedTest {
         }
         openReview()
         val uri = model.files.single().uri
+        showReviewFile(uri)
         composeRule.onNodeWithTag("batch-review-list").performScrollToNode(
-            hasTestTag("batch-review-$uri-choice"))
-        composeRule.onNodeWithTag("batch-review-$uri-choice").assertTextContains("제외", substring = true).performClick()
-        composeRule.onNodeWithText("정확한 위치").assertIsNotEnabled()
-        composeRule.onNodeWithText("추천 위치").assertIsNotEnabled()
-        composeRule.onNodeWithText("제외").performClick()
-        composeRule.onNodeWithText("저장 불가 · 앞뒤 구간을 자를 만큼 영상이 길지 않습니다.").assertExists()
-        composeRule.onNodeWithText("전체 제외 적용").assertIsEnabled()
+            hasText("앞뒤 구간을 자를 만큼 영상이 길지 않습니다.", substring = true))
+        reviewControl("batch-review-$uri-choice")
+            .assertTextContains("이 영상 저장 안 함", substring = true).performClick()
+        composeRule.onNodeWithText("설정한 구간 그대로").assertIsNotEnabled()
+        composeRule.onNodeWithText("빠르게 저장").assertIsNotEnabled()
+        composeRule.onNode(hasText("이 영상 저장 안 함") and hasClickAction() and
+            !hasTestTag("batch-review-$uri-choice")).performClick()
+        composeRule.onNodeWithTag("batch-review-submit").assertTextContains("모두 제외하고 마치기").assertIsEnabled()
     }
 
     @Test
@@ -431,10 +455,16 @@ class BatchFastAdjustmentInstrumentedTest {
         val review = inspect()
         val rows = review.reviewedFiles
         assertEquals(3, rows.count { it.canRecommend })
-        val choices = mapOf(rows[0].uri to BatchExportChoice.EXACT,
-            rows[1].uri to BatchExportChoice.RECOMMENDED,
-            rows[2].uri to BatchExportChoice.SKIP)
-        composeRule.runOnUiThread { model.startReviewed(context, review, false, choices) }
+        openReview()
+        val reviewList = hasAnyAncestor(hasTestTag("batch-review-list"))
+        composeRule.onNode(hasText("휴지통", substring = true) and reviewList).assertIsDisplayed()
+        showReviewFile(rows[0].uri)
+        reviewControl("batch-review-${rows[0].uri}-choice").performClick()
+        composeRule.onNodeWithText("설정한 구간 그대로").performClick()
+        reviewControl("batch-review-${rows[2].uri}-details").performClick()
+        reviewControl("batch-review-${rows[2].uri}-choice").performClick()
+        composeRule.onNodeWithText("이 영상 저장 안 함").performClick()
+        composeRule.onNodeWithTag("batch-review-submit").assertTextContains("영상 2개 저장").performClick()
         composeRule.waitUntil(120_000L) { model.runState == BatchRunState.FINISHED }
         assertEquals(listOf(BatchFileStatus.SAVED, BatchFileStatus.SAVED, BatchFileStatus.SKIPPED),
             model.files.map { it.status })
@@ -548,8 +578,22 @@ class BatchFastAdjustmentInstrumentedTest {
     private fun openReview() {
         composeRule.onNodeWithText("일괄 저장").performClick()
         composeRule.waitUntil(30_000L) {
-            composeRule.onAllNodes(androidx.compose.ui.test.hasText("자동 저장 확인"))
-                .fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasTestTag("batch-review-dialog")).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private fun reviewControl(tag: String) =
+        composeRule.onNodeWithTag(tag).also {
+            composeRule.onNodeWithTag("batch-review-list").performScrollToNode(hasTestTag(tag))
+        }
+
+    private fun showReviewFile(uri: String) {
+        reviewControl("batch-review-files").performClick()
+        reviewControl("batch-review-$uri-details").performClick()
+    }
+
+    private fun selectReviewMethod(method: String) {
+        reviewControl("batch-review-methods").performClick()
+        reviewControl("batch-review-method-$method").assertIsEnabled().performClick()
     }
 }

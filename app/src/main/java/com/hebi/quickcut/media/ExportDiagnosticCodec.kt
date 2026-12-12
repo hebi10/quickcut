@@ -44,6 +44,7 @@ internal object ExportDiagnosticCodec {
         put("copyReason", record.reasons.copyReason?.name); put("smartReason", record.reasons.smartCutReason?.name)
         put("facts", JSONObject().apply {
             val f = record.facts
+            f.versionCode?.let { put("versionCode", it) }
             put("app", f.app); put("device", f.device); put("api", f.androidApi)
             put("sources", f.sourceCount); put("duration", f.sourceDurationMs)
             put("retained", f.retainedDurationUs); put("clips", f.clipCount)
@@ -75,7 +76,7 @@ internal object ExportDiagnosticCodec {
                 f.getInt("sources"), f.getLong("duration"), f.getLong("retained"), f.getInt("clips"),
                 f.long("bytes"), f.string("video"), f.int("width"), f.int("height"),
                 if (f.has("fps")) f.getDouble("fps") else null, f.int("standard"), f.int("transfer"),
-                f.string("audio"), f.int("channels"), f.int("rate"), f.long("cache"), f.long("gallery")),
+                f.string("audio"), f.int("channels"), f.int("rate"), f.long("cache"), f.long("gallery"), f.int("versionCode")),
             ExportDiagnostics(FastExportReason.fromStoredName(json.string("copyReason")),
                 FastExportReason.fromStoredName(json.string("smartReason"))), json.string("method"), json.string("error"),
             runCatching { json.string("engine")?.let(ExportEngine::valueOf) }.getOrNull(), evidence)

@@ -22,6 +22,19 @@ class BatchExportChoicePolicyTest {
         )
     }
 
+    @Test fun directCopyDoesNotRequireAnAdjustmentToOfferFastOnly() {
+        val direct = file(1, false).copy(fastAvailable = true)
+        val encode = file(2, false).copy(reencodeRequired = true)
+        val files = listOf(direct, encode)
+        val choices = BatchExportChoicePolicy.fastChoices(files)
+        assertEquals(mapOf(direct.uri to BatchExportChoice.EXACT, encode.uri to BatchExportChoice.SKIP), choices)
+        val result = BatchExportChoicePolicy.resolve(files, choices)!!
+        assertSame(direct.requested, result.first().timeline)
+        assertNull(result.last().timeline)
+        assertEquals(0, BatchExportChoicePolicy.fastChoices(List(250) { file(it, false) })
+            .values.count { it != BatchExportChoice.SKIP })
+    }
+
     @Test fun refusedRecommendationRequiresExplicitExactReviewAndKeepsOriginalInterval() {
         val refused = file(1).copy(reencodeRequired = true)
         assertEquals(false, refused.canRecommend)

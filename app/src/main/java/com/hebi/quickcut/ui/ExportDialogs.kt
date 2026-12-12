@@ -155,7 +155,7 @@ internal fun SaveOptionsDialog(
                     )
                 }
                 Text(
-                    "저장 실패·취소 시 원본은 유지됩니다. 원본 처리 설정은 끌 때까지 유지되며, " +
+                    "저장 실패·취소 시 원본은 유지됩니다. 원본 처리 설정은 일괄 편집과 공유하며, " +
                         "저장에 성공한 뒤 Android 승인을 요청합니다.",
                     color = palette.secondaryText,
                     style = MaterialTheme.typography.bodySmall,
@@ -207,8 +207,8 @@ internal fun OriginalActionEnableDialog(
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    "새 작업·재편집·앱 재시작 후에도 선택한 방식은 유지됩니다. " +
-                        "실패·취소·건너뛴 영상의 원본은 유지됩니다.",
+                    "빠른 자르기·상세 편집·일괄 편집에 같은 설정이 적용되며 앱을 다시 시작해도 유지됩니다. " +
+                        "실패·취소·건너뛴 영상의 원본은 유지됩니다. 원본을 옮기거나 삭제하면 이 파일을 쓰는 프로젝트가 열리지 않을 수 있습니다.",
                     color = palette.secondaryText,
                     style = MaterialTheme.typography.bodySmall,
                 )

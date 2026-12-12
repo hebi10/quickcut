@@ -94,12 +94,12 @@ internal fun ProjectCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "${item.clipCount}개 클립",
+                "${item.clipCount}개 클립" + (item.durationMs?.let { " · ${formatTime(it)}" } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.secondaryText,
             )
             Text(
-                "수정 " + DateFormat.getDateInstance(DateFormat.SHORT)
+                "수정 " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                     .format(Date(item.modifiedAt)),
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.secondaryText,

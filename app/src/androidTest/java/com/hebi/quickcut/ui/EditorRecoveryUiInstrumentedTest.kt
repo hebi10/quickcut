@@ -176,6 +176,13 @@ class EditorRecoveryUiInstrumentedTest {
             compose.waitUntil(25_000L) { editor.page == QuickCutPage.PICKER && editor.restoreRecoveryNotice != null }
             assertEquals(snapshot, store.load())
             compose.onNodeWithText("원본 영상 다시 연결").performScrollTo().performClick()
+            compose.onNodeWithText("원본 영상 확인").assertIsDisplayed()
+            compose.runOnIdle {
+                assertTrue(pickerLaunched)
+                assertEquals(QuickCutPage.PICKER, editor.page)
+                assertEquals(snapshot, store.load())
+            }
+            compose.onNodeWithText("이 영상으로 연결").performClick()
             compose.waitUntil(25_000L) { editor.page == QuickCutPage.EDITOR }
             compose.runOnIdle {
                 assertTrue(pickerLaunched)

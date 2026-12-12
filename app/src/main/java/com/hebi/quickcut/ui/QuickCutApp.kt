@@ -114,7 +114,6 @@ fun QuickCutApp(
     }
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
     val coroutineScope = rememberCoroutineScope()
-    var studioHomeActive by remember { mutableStateOf(false) }
     var showBatch by rememberSaveable { mutableStateOf(false) }
     var showExtraction by rememberSaveable { mutableStateOf(false) }
     var selectedGalleryUris by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
@@ -434,7 +433,6 @@ fun QuickCutApp(
                     )
                 },
                 onHelp = showGuide,
-                onHomeActive = { studioHomeActive = it },
             )
             QuickCutPage.IMPORTING -> ImportingStatus(onCancel = model::cancelImport)
             QuickCutPage.EDITOR -> {
@@ -525,16 +523,8 @@ fun QuickCutApp(
                 onRetryOriginalAction = model::retryOriginalApproval,
             )
         }
-        val hasRecoveryNotice = model.exportRecoveryNotice?.let { it != dismissedRecoveryNotice } == true
-        val canShowUpdate = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && onboardingComplete &&
-            studioHomeActive && model.page == QuickCutPage.PICKER && selectedGalleryUris.isEmpty() &&
-            !showBatch && !showExtraction && !batchModel.isRunning && !batchModel.isRecovering &&
-            !extractionModel.busy && !ExportWorkMonitor.isRunning && !model.isRecoveringExport &&
-            !model.hasUnresolvedExport && !hasRecoveryNotice && model.errorMessage == null &&
-            model.restoreRecoveryNotice == null && !confirmUnreadableSessionReset &&
-            !showProjectSave && !showLicenses && !showLastSettings && activeGuide == null
-        QuickCutUpdateNotice(canShowUpdate, Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
     }
+
 
     if (showLicenses) OpenSourceLicensesDialog(onDismiss = { showLicenses = false })
 
@@ -792,7 +782,6 @@ private fun StartScreen(
     onDeleteProject: (String) -> String?,
     onGallery: () -> Unit,
     onHelp: (String) -> Unit = {},
-    onHomeActive: (Boolean) -> Unit,
 ) {
     StudioStartScreen(
         onQuick = onQuick, onSelect = onSelect, onBatch = onBatch,
@@ -806,7 +795,6 @@ private fun StartScreen(
         onDeleteProject = onDeleteProject,
         onGallery = onGallery,
         onHelp = onHelp,
-        onHomeActive = onHomeActive,
     )
 }
 

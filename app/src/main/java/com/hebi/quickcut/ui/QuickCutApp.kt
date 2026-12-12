@@ -168,7 +168,9 @@ fun QuickCutApp(
     }
 
     val beginExportAfterReview: () -> Unit = {
-        model.inspectExport(selectedSaveAction, selectedSaveDateMode, selectedOutputQuality)
+        // A preference changed by another screen must never silently escalate a keep choice.
+        val action = selectedSaveAction.takeIf { it == settings.loadOriginalAction() } ?: OriginalAction.KEEP
+        model.inspectExport(action, selectedSaveDateMode, selectedOutputQuality)
     }
     LaunchedEffect(model.needsReencodeConsent, model.page, model.timeline,
         model.isTrimInputValid, model.canStartExport) {
@@ -455,6 +457,7 @@ fun QuickCutApp(
                         onDetailedEdit = { model.changeQuickMode(false) },
                         onSave = { beginExportAfterReview() },
                         onSaveOptions = openSaveOptions,
+                        originalAction = selectedSaveAction,
                         onFastSave = {
                             model.inspectExport(OriginalAction.KEEP, selectedSaveDateMode,
                                 ExportQualitySettings(), allowNearby = true)
@@ -1076,6 +1079,35 @@ internal fun CompletedScreen(
 
         Column(
             modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
+                .testTag("ui05b-completed-actions"),
+            verticalArrangement = Arrangement.spacedBy(CutSpacing.md),
+        ) {
+            Button(
+                onClick = onOpen,
+                enabled = videoUri != null,
+                modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
+                shape = CutShape,
+            ) {
+                Icon(CutIcons.Preview, contentDescription = null,
+                    modifier = Modifier.size(CutSizes.icon))
+                Spacer(Modifier.width(CutSpacing.sm))
+                Text("갤러리에서 열기", fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(
+                onClick = onShare,
+                enabled = videoUri != null,
+                modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
+                shape = CutShape,
+            ) {
+                Icon(CutIcons.Share, contentDescription = null,
+                    modifier = Modifier.size(CutSizes.icon))
+                Spacer(Modifier.width(CutSpacing.sm))
+                Text("영상 공유")
+            }
+        }
+
+        Column(
+            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
                 .background(palette.surface, CutPanelShape)
                 .border(1.dp, palette.border, CutPanelShape)
                 .padding(CutSpacing.lg)
@@ -1125,33 +1157,7 @@ internal fun CompletedScreen(
             }
         }
 
-        Column(
-            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
-                .testTag("ui05b-completed-actions"),
-            verticalArrangement = Arrangement.spacedBy(CutSpacing.md),
-        ) {
-            Button(
-                onClick = onOpen,
-                enabled = videoUri != null,
-                modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
-                shape = CutShape,
-            ) {
-                Icon(CutIcons.Preview, contentDescription = null,
-                    modifier = Modifier.size(CutSizes.icon))
-                Spacer(Modifier.width(CutSpacing.sm))
-                Text("갤러리에서 열기", fontWeight = FontWeight.SemiBold)
-            }
-            OutlinedButton(
-                onClick = onShare,
-                enabled = videoUri != null,
-                modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
-                shape = CutShape,
-            ) {
-                Icon(CutIcons.Share, contentDescription = null,
-                    modifier = Modifier.size(CutSizes.icon))
-                Spacer(Modifier.width(CutSpacing.sm))
-                Text("영상 공유")
-            }
+        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
             OutlinedButton(
                 onClick = onNew,
                 modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),

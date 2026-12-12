@@ -16,6 +16,7 @@ import android.os.SystemClock
 import java.util.UUID
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import com.hebi.quickcut.BuildConfig
 import com.hebi.quickcut.editor.EditTimeline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -35,21 +36,16 @@ internal object ExportDiagnosticStore {
     fun record(context: Context, operationId: String): ExportDiagnosticRecord? = history(context).record(operationId)
 
     fun begin(context: Context, timeline: EditTimeline): ExportDiagnosticSession {
-        @Suppress("DEPRECATION")
-        val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
-        val facts = ExportDiagnosticFacts(version, "${Build.MANUFACTURER} ${Build.MODEL}", Build.VERSION.SDK_INT,
+        val facts = ExportDiagnosticFacts(BuildConfig.VERSION_NAME, "${Build.MANUFACTURER} ${Build.MODEL}", Build.VERSION.SDK_INT,
             timeline.clips.map { it.uri }.distinct().size, timeline.clips.firstOrNull()?.sourceDurationMs ?: 0L,
-            runCatching { timeline.totalDurationUs }.getOrDefault(0L), timeline.clips.size)
+            runCatching { timeline.totalDurationUs }.getOrDefault(0L), timeline.clips.size,
+            versionCode = BuildConfig.VERSION_CODE)
         return ExportDiagnosticSession(context.applicationContext, facts).also { it.stage(ExportStage.PREPARING) }
     }
 
     internal fun beginOperation(context: Context, stage: ExportStage, sourceCount: Int): ExportDiagnosticSession {
-        @Suppress("DEPRECATION")
-        val version = runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "?"
-        val facts = ExportDiagnosticFacts(version, "${Build.MANUFACTURER} ${Build.MODEL}",
-            Build.VERSION.SDK_INT, sourceCount.coerceAtLeast(0), 0L, 0L, 0)
+        val facts = ExportDiagnosticFacts(BuildConfig.VERSION_NAME, "${Build.MANUFACTURER} ${Build.MODEL}",
+            Build.VERSION.SDK_INT, sourceCount.coerceAtLeast(0), 0L, 0L, 0, versionCode = BuildConfig.VERSION_CODE)
         return ExportDiagnosticSession(context.applicationContext, facts).also { it.stage(stage) }
     }
 

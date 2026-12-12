@@ -1,4 +1,4 @@
-name: Focused UI design capture
+name: QuickCut isolated project and batch measurements
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ on:
         options: [editor, home]
         default: editor
   push:
-    branches: [codex/ui-design-20261103]
+    branches: [codex/quickcut-observe-20261212]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -22,7 +22,7 @@ permissions:
 jobs:
   design-capture:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       CAPTURE_SCOPE: ${{ inputs.capture_scope || 'editor' }}
       NATIVE_SOURCE_RUN: "46174862590"
@@ -116,23 +116,29 @@ jobs:
             sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
             sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg
           fi
-      - name: Generate the real keyframe video fixture
+      - name: Encode coastal sample for the capture tests
         run: |
+          set -euo pipefail
           mkdir -p app/src/androidTest/assets
-          ffmpeg -hide_banner -loglevel error -y \
-            -f lavfi -i testsrc2=size=320x240:rate=30 \
-            -f lavfi -i sine=frequency=880:sample_rate=44100 \
-            -t 8 -c:v libx264 -preset ultrafast -pix_fmt yuv420p \
-            -g 60 -keyint_min 60 -sc_threshold 0 \
-            -c:a aac -b:a 64k -shortest \
-            app/src/androidTest/assets/quickcut_keyframes.mp4
-          ffmpeg -hide_banner -loglevel error -y \
-            -f lavfi -i color=c=blue:s=320x240:r=30 \
-            -f lavfi -i sine=frequency=440:sample_rate=44100 \
-            -t 3 -c:v libx264 -preset ultrafast -pix_fmt yuv420p \
-            -c:a aac -b:a 64k -shortest \
-            -metadata creation_time=2021-01-01T00:00:00Z \
-            app/src/androidTest/assets/quickcut_fixture.mp4
+          for seconds in 8 3; do
+            if [[ "$seconds" == 8 ]]; then
+              fixture=quickcut_keyframes.mp4
+              frequency=880
+            else
+              fixture=quickcut_fixture.mp4
+              frequency=440
+            fi
+            frames=$((seconds * 30))
+            ffmpeg -hide_banner -loglevel error -y \
+              -i scripts/store-recapture-coast.png \
+              -f lavfi -i "sine=frequency=$frequency:sample_rate=44100" \
+              -vf "crop=4*ih/3:ih,scale=1920:1440,zoompan=z='1+on*0.00065':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=$frames:s=960x720:fps=30,format=yuv420p" \
+              -t "$seconds" -c:v libx264 -preset fast -crf 18 -g 60 -keyint_min 60 -sc_threshold 0 \
+              -c:a aac -b:a 64k -metadata creation_time=2021-01-01T00:00:00Z \
+              -movflags +faststart -shortest "app/src/androidTest/assets/$fixture"
+            ffprobe -v error -show_entries stream=codec_name,width,height,duration \
+              -of compact "app/src/androidTest/assets/$fixture"
+          done
       - name: Build current debug app and test APKs together
         # Both APKs use this runner's disposable debug key. The downloaded APK is
         # never installed, and the normal preBuild native verification still runs.
@@ -142,7 +148,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Capture focused design on API 36
+      - name: Measure project save latency and batch memory on API 36
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
@@ -156,18 +162,18 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -no-metrics -partition-size 2048
           disable-animations: true
           # Preserve the test's failure while pulling any evidence before shutdown.
-          script: bash scripts/android-focused-ui-capture.sh
-      - name: Upload focused design screenshots
+          script: bash scripts/android-quickcut-measure.sh
+      - name: Upload timings and sampled PSS
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quickcut-focused-design-api-36
-          path: quickcut-design-review/**/*.png
+          name: quickcut-measurements-api-36
+          path: qc_observations.txt
           if-no-files-found: error
       - name: Upload focused instrumentation XML
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: quickcut-focused-design-results-api-36
+          name: quickcut-measurements-xml-api-36
           path: app/build/outputs/androidTest-results/connected/**/*.xml
           if-no-files-found: error

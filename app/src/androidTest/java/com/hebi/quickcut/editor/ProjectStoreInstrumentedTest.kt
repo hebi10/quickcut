@@ -1,6 +1,16 @@
 package com.hebi.quickcut.editor
 
+import android.app.Application
 import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModelStore
+import com.hebi.quickcut.media.MediaReader
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.IOException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -82,6 +92,86 @@ class ProjectStoreInstrumentedTest {
         verifyCorruptIndexCannotHideOrReplaceExistingProject(context)
         verifyCorruptNamedProjectCannotBeOverwritten(context)
         verifyFailedIndexWritePreservesPreviousSnapshot(context)
+        verifyFailedProjectRetryIsIsolated(context)
+    }
+
+    private fun verifyFailedProjectRetryIsIsolated(context: Context) = runBlocking {
+        val projects = ProjectStore(context)
+        val sessions = EditorSessionStore(context)
+        val exports = SingleExportStore(context)
+        val before = sessions.load()
+        val active = projects.activeId()
+        val beforeExport = exports.load()
+        val fixture = File.createTempFile("recovery", ".mp4", context.cacheDir)
+        val models = ViewModelStore()
+        val created = mutableListOf<String>()
+        suspend fun waitForImport(model: EditorViewModel) = withTimeout(25_000L) {
+            while (withContext(Dispatchers.Main) { model.page == QuickCutPage.IMPORTING }) delay(40L)
+        }
+        try {
+            InstrumentationRegistry.getInstrumentation().context.assets.open("quickcut_keyframes.mp4").use { input ->
+                fixture.outputStream().use { input.copyTo(it) }
+            }
+            val uri = Uri.fromFile(fixture)
+            val meta = MediaReader.metadata(context, uri)
+            val clip = VideoClip(42L, uri.toString(), meta.durationMs, hasAudio = meta.hasAudio)
+            val b = EditorSessionSnapshot(EditTimeline(listOf(clip)), 42L, 300L, true)
+            val a = b.copy(timeline = EditTimeline(listOf(clip.copy(uri = "content://missing/a", muted = true))))
+            exports.clear()
+            val id = projects.save(a, "Missing A").id.also { created.add(it) }
+            projects.setActiveId(id) // Legacy installs may have a stale selection unrelated to the draft.
+            sessions.save(b)
+            val app = context.applicationContext as Application
+            val model = withContext(Dispatchers.Main) {
+                EditorViewModel(app).also {
+                    models.put("first", it)
+                    it.openProject(context, id)
+                }
+            }
+            waitForImport(model)
+            assertTrue(model.hasSourceReconnect)
+            assertNull(model.activeProjectId)
+            withContext(Dispatchers.Main) { model.retryRestore(context) }
+            waitForImport(model)
+            assertEquals(QuickCutPage.PICKER, model.page)
+            assertTrue(model.hasSourceReconnect)
+            assertEquals(b, sessions.load())
+            withContext(Dispatchers.Main) {
+                model.dismissRestoreNotice()
+                model.restoreSavedSession(context)
+            }
+            waitForImport(model)
+            assertEquals(QuickCutPage.EDITOR, model.page)
+            assertNull(model.activeProjectId)
+            val other = withContext(Dispatchers.Main) {
+                assertNull(model.saveCurrentProject("B"))
+                model.saveSessionOnStop()
+                checkNotNull(model.activeProjectId)
+            }
+            assertTrue(id != other)
+            created.add(other)
+            assertEquals(a, projects.load(id))
+            assertEquals(other, sessions.load()?.projectId)
+            val restarted = withContext(Dispatchers.Main) {
+                EditorViewModel(app).also {
+                    models.put("restarted", it)
+                    it.openProject(context, id)
+                }
+            }
+            waitForImport(restarted)
+            withContext(Dispatchers.Main) { restarted.reconnectSavedSource(context, uri) }
+            waitForImport(restarted)
+            assertEquals(id, restarted.activeProjectId)
+            assertTrue(checkNotNull(projects.load(id)).timeline.clips.single().muted)
+            assertFalse(checkNotNull(projects.load(other)).timeline.clips.single().muted)
+        } finally {
+            withContext(Dispatchers.Main) { models.clear() }
+            created.forEach { projects.delete(it) }
+            projects.setActiveId(active)
+            before?.let(sessions::save) ?: sessions.clear()
+            beforeExport?.let(exports::save) ?: exports.clear()
+            fixture.delete()
+        }
     }
 
     private fun verifyCorruptIndexCannotHideOrReplaceExistingProject(context: Context) {

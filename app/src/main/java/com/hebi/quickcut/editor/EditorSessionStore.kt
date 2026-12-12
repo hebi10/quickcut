@@ -10,6 +10,7 @@ data class EditorSessionSnapshot(
     val selectedId: Long?,
     val playPositionMs: Long,
     val quickMode: Boolean,
+    val projectId: String? = null,
 )
 
 class EditorSessionReadException(cause: Throwable? = null) : IOException(
@@ -100,6 +101,7 @@ class EditorSessionStore(context: Context, preferencesName: String = "quickcut_e
                 selectedId = if (data.isNull("selectedId")) null else data.getLong("selectedId"),
                 playPositionMs = data.optLong("positionMs", 0L),
                 quickMode = data.optBoolean("quickMode", false),
+                projectId = if (data.isNull("projectId")) null else data.getString("projectId"),
             )
         } catch (error: Exception) {
             throw EditorSessionReadException(error)
@@ -162,6 +164,7 @@ class EditorSessionStore(context: Context, preferencesName: String = "quickcut_e
             put("selectedId", snapshot.selectedId ?: JSONObject.NULL)
             put("positionMs", snapshot.playPositionMs)
             put("quickMode", snapshot.quickMode)
+            snapshot.projectId?.let { put("projectId", it) }
         }
         val encoded = data.toString()
         if (!preferences.edit().putString("session", encoded).commit())

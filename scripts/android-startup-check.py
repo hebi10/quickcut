@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Acquire QuickCut foreground without mistaking an acknowledged launch for UI."""
 from pathlib import Path
+import argparse
 import os
 import re
 import subprocess
@@ -59,7 +60,17 @@ def system_launcher_wait_target(tree):
     return (left + right) // 2, (top + bottom) // 2
 
 
-def check_startup(directory):
+def quickcut_has_window_focus(report):
+    windows = re.findall(r'(?m)^[ \t]*mCurrentFocus=([^\r\n]+)', report)
+    if len(windows) != 1:
+        return False
+    focused = re.fullmatch(
+        r'Window\{[0-9a-fA-F]+[ \t]+u[0-9]+[ \t]+([^\s{}]+)\}[ \t]*', windows[0],
+    )
+    return focused is not None and focused[1] in APP_COMPONENTS
+
+
+def check_startup(directory, *, verify_input_focus=False):
     directory.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + 120
 
@@ -137,8 +148,13 @@ def check_startup(directory):
                 final = resumed_component(adb(['shell', 'dumpsys', 'activity', 'activities'], 'activity.txt'))
                 if final not in APP_COMPONENTS:
                     raise StartupError('QuickCut lost foreground during UI verification')
-                print('QuickCut start screen verified')
-                return
+                if not verify_input_focus or quickcut_has_window_focus(adb(
+                    ['shell', 'dumpsys', 'window', 'displays'], 'windows.txt'
+                )):
+                    message = 'QuickCut start screen verified'
+                    print(message + ' with input focus' if verify_input_focus else message)
+                    return
+                print('QuickCut is resumed but its window does not have input focus')
             # Some hosted Google APIs images boot with Pixel Launcher ANR blocking
             # accessibility, while QuickCut is already resumed behind the dialog.
             # Acknowledge the one specific OS dialog, then require fresh app UI proof.
@@ -162,9 +178,19 @@ def check_startup(directory):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--verify-input-focus', action='store_true')
+    args = parser.parse_args()
+    if args.verify_input_focus:
+        directory = Path('quickcut-host-diagnostics/api35-pre-foreground')
+        screenshot = directory / 'quickcut-start.png'
+    else:
+        directory = Path('quickcut-startup-diagnostics')
+        screenshot = Path('quickcut-start.png')
+
     failed = False
     try:
-        check_startup(Path('quickcut-startup-diagnostics'))
+        check_startup(directory, verify_input_focus=args.verify_input_focus)
     except StartupError as error:
         print('::error::' + str(error), file=sys.stderr)
         failed = True
@@ -172,7 +198,7 @@ def main():
         try:
             result = subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True, timeout=3)
             if result.returncode == 0:
-                Path('quickcut-start.png').write_bytes(result.stdout)
+                screenshot.write_bytes(result.stdout)
         except (subprocess.TimeoutExpired, OSError):
             pass
     return int(failed)

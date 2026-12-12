@@ -117,8 +117,8 @@ fun BatchScreen(
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
     val canModifyQueue = canModifyBatchQueue(model.isRunning, model.isRecovering, model.isImporting)
-    var pendingOverview by remember { mutableStateOf<BatchExportOverview?>(null) }
-    var pendingRetry by remember { mutableStateOf(false) }
+    var pendingGeneration by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pendingRetry by rememberSaveable { mutableStateOf(false) }
     var inspecting by remember { mutableStateOf(false) }
     val helpEnabled = canModifyQueue && !inspecting
     var inspectionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -145,8 +145,12 @@ fun BatchScreen(
                         inspectedCount = done
                         inspectedTotal = total
                     }
-                    pendingOverview = checked
-                    pendingRetry = retry
+                    if (model.isReviewCurrent(checked, retry)) {
+                        pendingRetry = retry
+                        pendingGeneration = model.reviewGeneration
+                    } else {
+                        model.notifyUser("설정이나 파일이 변경됐습니다. 저장 방식을 다시 분석해 주세요.")
+                    }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -316,29 +320,33 @@ fun BatchScreen(
         )
     }
 
-    pendingOverview?.let { overview ->
-        LaunchedEffect(overview, model.reviewGeneration) {
-            if (!model.isReviewCurrent(overview, pendingRetry)) {
-                pendingOverview = null
+    pendingGeneration?.let { generation ->
+        val overview = model.overviewForReview(generation)
+        if (generation != model.reviewGeneration || overview == null || !model.isReviewCurrent(overview, pendingRetry)) {
+            LaunchedEffect(generation) {
+                pendingGeneration = null
                 model.notifyUser("설정이나 파일이 변경됐습니다. 저장 방식을 다시 분석해 주세요.")
             }
+            return@let
         }
         BatchReviewDialog(
             overview = overview,
             templateSummary = model.previewTemplate()?.let(BatchTimeInput::summary),
             originalAction = model.originalAction,
-            onDismiss = { pendingOverview = null },
+            onDismiss = { pendingGeneration = null },
             onSubmit = { choices ->
                 model.startReviewed(context, overview, pendingRetry, choices)
-                pendingOverview = null
+                pendingGeneration = null
             },
             onAutomatic = {
                 model.startReviewed(context, overview, pendingRetry, ExportMode.ALLOW_REENCODE)
-                pendingOverview = null
+                pendingGeneration = null
             },
             onRecommended = {
-                model.startReviewed(context, overview, pendingRetry, ExportMode.FAST_ONLY, true)
-                pendingOverview = null
+                val adjust = BatchExportChoicePolicy.fastChoices(overview.reviewedFiles)
+                    .containsValue(BatchExportChoice.RECOMMENDED)
+                model.startReviewed(context, overview, pendingRetry, ExportMode.FAST_ONLY, adjust)
+                pendingGeneration = null
             },
         )
     }
@@ -894,7 +902,7 @@ private fun BatchActions(
                     enabled = disabledReason == null,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("batch-save"),
                     shape = CutShape,
-                ) { Text("일괄 저장") }
+                ) { Text(if (preview?.ready == 0 && preview.unavailable > 0) "제외 사유 확인" else "일괄 저장") }
                 disabledReason?.let { reason ->
                     Text(reason, color = palette.secondaryText,
                         style = MaterialTheme.typography.bodySmall,

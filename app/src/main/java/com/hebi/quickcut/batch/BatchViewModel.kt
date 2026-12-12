@@ -89,7 +89,7 @@ data class BatchExportOverview(
     val datedCopyStorageAdvisory: Boolean = false,
 ) {
     val adjustedFast: Int get() = if (reviewedFiles.isEmpty()) fast + adjustments.size
-        else reviewedFiles.count { !it.reencodeRequired && (it.fastAvailable || it.canRecommend) }
+        else BatchExportChoicePolicy.fastChoices(reviewedFiles).values.count { it != BatchExportChoice.SKIP }
     val adjustedSkips: Int get() = if (reviewedFiles.isEmpty()) skipped + needsEncoding - adjustments.size
         else reviewedFiles.size - adjustedFast
 }
@@ -307,6 +307,9 @@ class BatchViewModel internal constructor(
             else -> failure.message(clipCount)
         }
     }
+
+    internal fun overviewForReview(generation: Long): BatchExportOverview? =
+        pendingReview?.takeIf { it.generation == generation }?.overview
 
     fun isReviewCurrent(overview: BatchExportOverview, retryOnly: Boolean): Boolean {
         val review = pendingReview

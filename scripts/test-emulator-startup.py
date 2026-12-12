@@ -30,6 +30,7 @@ class Device:
         self.acknowledged = False
         self.calls = []
         self.probes = 0
+        self.windows = '  mCurrentFocus=Window{ea9ae33 u0 com.hebi.quickcut/com.hebi.quickcut.MainActivity}\n'
 
     def run(self, command, **kwargs):
         self.calls.append(command[1:])
@@ -44,6 +45,8 @@ class Device:
             component = self.components[min(self.probes, len(self.components)-1)]
             self.probes += 1
             output = component if '{' in component else 'mResumedActivity: ActivityRecord{cafe u0 ' + component + ' t5}'
+        elif args == ['shell', 'dumpsys', 'window', 'displays']:
+            output = self.windows
         elif args[0] == 'logcat':
             output = self.events.pop(0) if isinstance(self.events,list) else self.events
         elif args[:3] == ['shell','uiautomator','dump']:
@@ -78,9 +81,9 @@ class StartupTest(unittest.TestCase):
         s = importlib.util.module_from_spec(SPEC)
         SPEC.loader.exec_module(s)
 
-    def check(self, device):
+    def check(self, device, **options):
         with tempfile.TemporaryDirectory() as temporary, patch.object(s.subprocess,'run',side_effect=device.run), patch.object(s.time,'sleep'):
-            return s.check_startup(Path(temporary))
+            return s.check_startup(Path(temporary), **options)
 
     def test_status_ok_home_focus_gets_one_bounded_relaunch_then_real_app_ui(self):
         device = Device([HOME, APP])
@@ -153,6 +156,25 @@ class StartupTest(unittest.TestCase):
         self.assertEqual(len([c for c in device.calls if c[:3] == ['shell','input','tap']]), 1)
         self.assertEqual(len(device.launches()), 1)
         self.assertGreaterEqual(device.probes, 2)
+
+    def test_input_focus_requires_exact_quickcut_window_even_with_visible_app_ui(self):
+        device = Device([APP])
+        self.check(device, verify_input_focus=True)
+        self.assertIn(['shell', 'dumpsys', 'window', 'displays'], device.calls)
+        for focus in ('null', 'Window{cafe u0 foreign.app/.Activity}',
+                      'Window{cafe u0 Application Not Responding: com.google.android.apps.nexuslauncher}'):
+            blocked = Device([APP])
+            blocked.windows = 'mCurrentFocus=' + focus
+            with self.subTest(focus=focus), self.assertRaises(s.StartupError):
+                self.check(blocked, verify_input_focus=True)
+            self.assertFalse(blocked.acknowledged)
+            self.assertEqual(len(blocked.launches()), 1)
+
+    def test_input_focus_is_rechecked_after_one_verified_system_wait(self):
+        device = Device([APP], launcher_anr=True)
+        self.check(device, verify_input_focus=True)
+        self.assertTrue(device.acknowledged)
+        self.assertIn(['shell', 'dumpsys', 'window', 'displays'], device.calls)
 
     def test_system_ui_anr_overlay_acknowledged_once_with_app_reverification(self):
         device = Device([APP], system_anr=True,

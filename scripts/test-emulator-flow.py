@@ -139,6 +139,23 @@ if name == "gradle":
     (reports / "index.html").write_text(phase + " report")
     sys.exit(status)
 if name == "adb":
+    if args[:4] == ["shell", "am", "start", "-W"]:
+        print("Status: ok")
+        sys.exit(0)
+    if args == ["shell", "dumpsys", "activity", "activities"]:
+        print("  topResumedActivity=ActivityRecord{cafe u0 com.hebi.quickcut/.MainActivity t5}")
+        sys.exit(0)
+    if args[:3] == ["shell", "uiautomator", "dump"]:
+        marker = root / "quickcut-host-diagnostics/android-instrumentation-running"
+        if marker.exists():
+            sys.exit(52)
+        sys.exit(0)
+    if len(args) == 3 and args[:2] == ["shell", "cat"] and args[2].startswith("/sdcard/quickcut-ui-"):
+        print('<hierarchy><node package="com.hebi.quickcut" text="안전하게 저장"/></hierarchy>')
+        sys.exit(0)
+    if args == ["shell", "dumpsys", "window", "displays"]:
+        print("  mCurrentFocus=Window{cafe u0 com.hebi.quickcut/com.hebi.quickcut.MainActivity}")
+        sys.exit(0)
     if args == ["get-state"]:
         print("device")
         sys.exit(0)
@@ -323,6 +340,10 @@ class EmulatorFlowTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(phases, ["preflight", "foreground_35", "native_35", "regular_35",
                                   "media3_publish35", "media3_cancel35"])
+        preflight, foreground, *_ = [index for index, event in enumerate(events) if event[0] == "gradle"]
+        focus = events.index(["adb", "shell", "dumpsys", "window", "displays"])
+        self.assertTrue(preflight < focus < foreground)
+        self.assertIn("QuickCut start screen verified with input focus", result.stdout)
         regular_filter, = [arg for event in events if event[0] == "gradle"
                            for arg in event if ".notClass=" in arg]
         self.assertIn("com.hebi.quickcut.ui.Stage18TextEditorScreensInstrumentedTest", regular_filter)

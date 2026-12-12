@@ -23,6 +23,9 @@ class FullApi35Coverage(unittest.TestCase):
             for index in range(count):
                 if phase in gate.ISOLATED:
                     classname, name = gate.ISOLATED[phase]
+                elif phase == "foreground":
+                    classname = list(gate.FOREGROUND)[0 if index < 2 else 1]
+                    name = f"test{index}"
                 else:
                     classname = gate.NATIVE if phase == "native" else "com.hebi.quickcut.test.Regular"
                     name = f"test{index}"
@@ -30,7 +33,27 @@ class FullApi35Coverage(unittest.TestCase):
             ET.ElementTree(root).write(self.root / f"TEST-api35-{phase}.xml")
 
     def test_complete_original_suite_passes(self):
+        self.assertEqual(gate.EXPECTED.get("foreground"), 25)
         gate.verify(self.root)
+
+    def test_wrong_foreground_class_count_is_rejected(self):
+        path = self.root / "TEST-api35-foreground.xml"
+        document = ET.parse(path)
+        cases = document.getroot().findall("testsuite/testcase")
+        cases[0].set("classname", cases[-1].get("classname"))
+        document.write(path)
+        with self.assertRaisesRegex(ValueError, "foreground.*class counts"):
+            gate.verify(self.root)
+
+    def test_foreground_class_cannot_leak_into_regular_phase(self):
+        path = self.root / "TEST-api35-regular.xml"
+        document = ET.parse(path)
+        case = document.getroot().find("testsuite/testcase")
+        case.set("classname", next(iter(gate.FOREGROUND)))
+        case.set("name", "differentTestName")
+        document.write(path)
+        with self.assertRaisesRegex(ValueError, "Foreground.*leaked"):
+            gate.verify(self.root)
 
     def test_missing_phase_fails_closed(self):
         (self.root / "TEST-api35-media3_cancel.xml").unlink()
@@ -42,7 +65,7 @@ class FullApi35Coverage(unittest.TestCase):
         root = ET.parse(p)
         root.getroot().find("testsuite").remove(root.getroot().find("testsuite/testcase"))
         root.write(p)
-        with self.assertRaisesRegex(ValueError, "267"):
+        with self.assertRaisesRegex(ValueError, "242"):
             gate.verify(self.root)
 
     def test_wrong_class_in_native_phase_is_rejected(self):

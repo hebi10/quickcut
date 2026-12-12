@@ -27,6 +27,8 @@ if name == "timeout":
 if name == "gradle":
     if any("RunnerArguments.class=com.hebi.quickcut.media.NativeSmartCutInstrumentedTest" in a for a in args):
         phase = "native_35" if (root / "quickcut-api35-full-suite").is_dir() else "preflight"
+    elif any("RunnerArguments.class=com.hebi.quickcut.ui.Stage18TextEditorScreensInstrumentedTest," in a for a in args):
+        phase = "foreground_35"
     elif any("android.testInstrumentationRunnerArguments.notClass=" in a for a in args) and any(
             "android.testInstrumentationRunnerArguments.package=com.hebi.quickcut.ui" in a for a in args):
         phase = "remaining_ui"
@@ -52,7 +54,8 @@ if name == "gradle":
     status = int(os.environ.get(phase.upper() + "_STATUS", os.environ.get("FULL_STATUS", "0")))
     count = {"preflight": 1, "date": 2, "remaining_ui": 140, "remaining_other": 146, "offscreen_single": 1,
              "offscreen_batch": 1, "media3": 2, "native_35": 23,
-             "regular_35": int(os.environ.get("REGULAR_35_COUNT", "267")),
+             "foreground_35": 25,
+             "regular_35": int(os.environ.get("REGULAR_35_COUNT", "242")),
              "media3_publish35": 1, "media3_cancel35": 1}.get(
         phase, int(os.environ.get("FULL_COUNT", "152")))
     failed = status != 0 or (phase in ("full", "remaining_ui", "remaining_other", "regular_35") and os.environ.get("FULL_XML_FAILED") == "1")
@@ -93,6 +96,8 @@ if name == "gradle":
     # API35 keeps that class in the regular phase and API36 runs unfiltered.
     if phase in ("full", "regular_35"):
         required += ("com.hebi.quickcut.export.BackgroundExportInstrumentedTest",)
+        if phase == "regular_35":
+            required = tuple(cls for cls in required if not cls.endswith("Stage18TextEditorScreensInstrumentedTest"))
     elif phase == "remaining_ui":
         required = tuple(cls for cls in required if cls.startswith("com.hebi.quickcut.ui."))
     elif phase == "remaining_other":
@@ -101,7 +106,10 @@ if name == "gradle":
         prefix = "com.hebi.quickcut.ui." if phase == "remaining_ui" else phase + "."
         classname = required[i] if phase in ("full", "remaining_ui", "remaining_other", "regular_35") and i < len(required) else prefix + "Suite"
         testname = "case" + str(i)
-        if phase == "native_35":
+        if phase == "foreground_35":
+            classname = ("com.hebi.quickcut.ui.Stage18TextEditorScreensInstrumentedTest" if i < 2
+                         else "com.hebi.quickcut.ui.TrimInputInstrumentedTest")
+        elif phase == "native_35":
             classname = "com.hebi.quickcut.media.NativeSmartCutInstrumentedTest"
         elif phase == "date":
             classname = "com.hebi.quickcut.media.BatchDateExportInstrumentedTest"
@@ -282,6 +290,8 @@ class EmulatorFlowTest(unittest.TestCase):
         def gradle_phase(args):
             if any("RunnerArguments.class=com.hebi.quickcut.media.NativeSmartCutInstrumentedTest" in a for a in args):
                 return "native_35"
+            if any("RunnerArguments.class=com.hebi.quickcut.ui.Stage18TextEditorScreensInstrumentedTest," in a for a in args):
+                return "foreground_35"
             if any("android.testInstrumentationRunnerArguments.notClass=" in a for a in args):
                 if any("android.testInstrumentationRunnerArguments.package=com.hebi.quickcut.ui" in a for a in args):
                     return "remaining_ui"
@@ -308,23 +318,29 @@ class EmulatorFlowTest(unittest.TestCase):
             phases[phases.index("native_35")] = "preflight"
         return result, root, events, phases
 
-    def test_api35_keeps_292_cases_and_isolates_codec_stress(self):
-        result, root, _, phases = self.run_flow(QUICKCUT_EMULATOR_API="35")
+    def test_api35_keeps_292_cases_and_runs_foreground_before_codec_stress(self):
+        result, root, events, phases = self.run_flow(QUICKCUT_EMULATOR_API="35")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(phases, ["preflight", "native_35", "regular_35", "media3_publish35", "media3_cancel35"])
+        self.assertEqual(phases, ["preflight", "foreground_35", "native_35", "regular_35",
+                                  "media3_publish35", "media3_cancel35"])
+        regular_filter, = [arg for event in events if event[0] == "gradle"
+                           for arg in event if ".notClass=" in arg]
+        self.assertIn("com.hebi.quickcut.ui.Stage18TextEditorScreensInstrumentedTest", regular_filter)
+        self.assertIn("com.hebi.quickcut.ui.TrimInputInstrumentedTest", regular_filter)
         self.assertIn("All 292 distinct API35 tests passed", result.stdout)
         folder = root / "app/build/outputs/androidTest-results/connected/debug"
-        self.assertEqual(len(list(folder.glob("TEST-api35-*.xml"))), 4)
+        self.assertEqual(len(list(folder.glob("TEST-api35-*.xml"))), 5)
 
     def test_api35_missing_original_test_cannot_pass(self):
-        result, root, _, _ = self.run_flow(QUICKCUT_EMULATOR_API="35", REGULAR_35_COUNT=266)
+        result, root, _, _ = self.run_flow(QUICKCUT_EMULATOR_API="35", REGULAR_35_COUNT=241)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("regular: expected 267 original tests", result.stdout + result.stderr)
+        self.assertIn("regular: expected 242 original tests", result.stdout + result.stderr)
         self.assertFalse((root / "quickcut-stage20-evidence/verified-screens-and-tests.json").exists())
 
     def test_api35_codec_crash_does_not_allow_release(self):
         result, root, _, phases = self.run_flow(QUICKCUT_EMULATOR_API="35", NATIVE_35_STATUS=47)
-        self.assertEqual(phases, ["preflight", "native_35", "regular_35", "media3_publish35", "media3_cancel35"])
+        self.assertEqual(phases, ["preflight", "foreground_35", "native_35", "regular_35",
+                                  "media3_publish35", "media3_cancel35"])
         self.assertEqual(result.returncode, 47, result.stdout + result.stderr)
         self.assertFalse((root / "quickcut-stage20-evidence/verified-screens-and-tests.json").exists())
 

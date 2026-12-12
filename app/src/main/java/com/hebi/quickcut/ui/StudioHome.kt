@@ -94,9 +94,11 @@ internal fun StudioStartScreen(
     themeMode: QuickCutThemeMode = QuickCutThemeMode.SYSTEM,
     onThemeModeChange: (QuickCutThemeMode) -> Unit = {},
     onHelp: (String) -> Unit = {},
+    onHomeActive: (Boolean) -> Unit = {},
 ) {
     val palette = LocalCutPalette.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(selectedTab) { onHomeActive(selectedTab == 0) }
     val darkHome = selectedTab == 0 && palette == CutPalettes.Dark
     val contentScroll = rememberScrollState()
     LaunchedEffect(selectedTab) { contentScroll.scrollTo(0) }

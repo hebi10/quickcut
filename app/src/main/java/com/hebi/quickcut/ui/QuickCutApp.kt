@@ -226,8 +226,9 @@ fun QuickCutApp(
             model.importVideos(context, listOf(uri), quickDefaults = settings.loadQuick())
         }
     }
+    var replacementUri by rememberSaveable { mutableStateOf<String?>(null) }
     val reconnectPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) model.reconnectSavedSource(context, uri)
+        if (model.hasSourceReconnect) replacementUri = uri?.toString()
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
@@ -575,11 +576,32 @@ fun QuickCutApp(
         !showBatch && !confirmUnreadableSessionReset && model.page == QuickCutPage.PICKER &&
             !model.isRecoveringExport && !model.hasUnresolvedExport
     }?.let { notice ->
-        RestoreRecoveryDialog(
+        val replacement = replacementUri
+        if (replacement != null && model.hasSourceReconnect) {
+            AlertDialog(
+                onDismissRequest = { replacementUri = null },
+                title = { QuickCutDialogHeading("원본 영상 확인") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ClipThumbnail(replacement, 0L, Modifier.fillMaxWidth().height(144.dp))
+                        Text("편집에 사용한 원본과 같은 영상인지 확인해 주세요. 연결하면 편집 기록에 이 영상이 반영됩니다.")
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        replacementUri = null
+                        model.reconnectSavedSource(context, android.net.Uri.parse(replacement))
+                    }) { Text("이 영상으로 연결") }
+                },
+                dismissButton = { TextButton(onClick = { replacementUri = null }) { Text("취소") } },
+                containerColor = palette.panel,
+                shape = CutDialogShape,
+            )
+        } else RestoreRecoveryDialog(
             notice = notice,
             onHelp = showGuide,
             canReconnect = model.hasSourceReconnect,
-            onRetry = { model.restoreSavedSession(context) },
+            onRetry = { model.retryRestore(context) },
             onReconnect = { reconnectPicker.launch(arrayOf("video/*")) },
             onDismiss = model::dismissRestoreNotice,
             onResetUnreadable = if (model.unreadableSession) {

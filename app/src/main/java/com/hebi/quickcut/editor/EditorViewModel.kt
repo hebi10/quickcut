@@ -70,9 +70,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val initialProjectList = runCatching { projectStore.list() }
     var savedProjects by mutableStateOf(initialProjectList.getOrDefault(emptyList()))
         private set
-    var activeProjectId by mutableStateOf(
-        if (initialProjectList.isSuccess) runCatching { projectStore.activeId() }.getOrNull() else null
-    )
+    // A previously selected project is not proof of ownership of a recovery snapshot.
+    var activeProjectId by mutableStateOf<String?>(null)
         private set
 
     fun refreshProjects() {
@@ -91,6 +90,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             return error.localizedMessage ?: "프로젝트를 저장하지 못했습니다."
         }
         activeProjectId = saved.id
+        saveSessionOnStop()
         val selection = runCatching { projectStore.setActiveId(saved.id) }
         refreshProjects()
         if (selection.isFailure) {
@@ -115,12 +115,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             reportError("프로젝트를 불러올 수 없습니다.")
             return
         }
-        runCatching { projectStore.setActiveId(id) }.onFailure {
-            reportError("프로젝트 선택 상태를 기록하지 못했습니다.")
-            return
-        }
-        activeProjectId = id
-        loadSavedSession(context, snapshot)
+        pendingProjectId = id
+        loadSavedSession(context, snapshot.copy(projectId = id))
     }
 
     fun deleteProject(id: String): String? {
@@ -169,6 +165,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         selectedId = selectedId,
         playPositionMs = playPositionMs,
         quickMode = quickMode,
+        projectId = activeProjectId,
     )
 
     private fun markSessionWriteFailure(error: Throwable) {
@@ -217,16 +214,26 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var hasSourceReconnect by mutableStateOf(false)
         private set
     private var reconnectSourceUri: String? = null
+    private var pendingProjectId: String? = null
     private val loadGeneration = EditorLoadGeneration()
     private var importJob: Job? = null
     private var pageBeforeImport = QuickCutPage.PICKER
 
     fun dismissRestoreNotice() {
         restoreRecoveryNotice = null
+        pendingProjectId = null
+        reconnectSourceUri = null
+        hasSourceReconnect = false
+    }
+
+    fun retryRestore(context: Context) {
+        val id = pendingProjectId
+        if (id != null) openProject(context, id) else restoreSavedSession(context)
     }
 
     fun restoreSavedSession(context: Context) {
         if (page != QuickCutPage.PICKER || isRecoveringExport || hasUnresolvedExport) return
+        pendingProjectId = null
         val old = try {
             sessionStore.load()
         } catch (_: EditorSessionReadException) {
@@ -267,7 +274,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (page != QuickCutPage.PICKER || isRecoveringExport || hasUnresolvedExport) return
         val source = reconnectSourceUri ?: return
         val old = try {
-            activeProjectId?.let { projectStore.load(it) } ?: sessionStore.load()
+            val id = pendingProjectId
+            if (id == null) sessionStore.load() else projectStore.load(id)?.copy(projectId = id)
         } catch (error: Exception) {
             reportError(error.localizedMessage ?: "편집 기록을 읽지 못했습니다.")
             return
@@ -281,6 +289,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         replacement: Pair<String, Uri>? = null,
     ) {
         val appContext = context.applicationContext
+        val projectId = pendingProjectId
+        if (replacement == null) {
+            reconnectSourceUri = null
+            hasSourceReconnect = false
+        }
         val token = loadGeneration.begin()
         pageBeforeImport = QuickCutPage.PICKER
         page = QuickCutPage.IMPORTING
@@ -325,18 +338,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     // clip already using that URI, must not overwrite the saved source.
                     if (validationError?.sourceUri == replacement.second.toString())
                         throw IllegalArgumentException("Replacement source validation failed", validationError)
-                    sessionStore.save(candidate)
-                    activeProjectId?.let { projectId ->
-                        val currentTitle = savedProjects.firstOrNull { it.id == projectId }?.title
-                        if (currentTitle != null) {
-                            projectStore.save(candidate, currentTitle, projectId)
-                            refreshProjects()
-                        }
+                    if (projectId == null) {
+                        sessionStore.save(candidate)
+                    } else {
+                        val project = projectStore.list().firstOrNull { it.id == projectId }
+                            ?: error("프로젝트를 찾을 수 없습니다.")
+                        projectStore.save(candidate, project.title, projectId)
+                        refreshProjects()
                     }
                 }
-                hasRestorableSession = true
                 if (validationError != null) throw validationError
+                val owner = projectId ?: candidate.projectId?.takeIf { id -> savedProjects.any { it.id == id } }
+                projectStore.setActiveId(owner)
+                activeProjectId = owner
                 applyRestoredSession(candidate)
+                hasRestorableSession = true
                 outcome = "완료"
             } catch (cancelled: CancellationException) {
                 outcome = "취소"
@@ -370,9 +386,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         history.clear()
         activeTrim = null
         updateHistoryButtons()
-        restoreRecoveryNotice = null
-        hasSourceReconnect = false
-        reconnectSourceUri = null
+        dismissRestoreNotice()
         page = QuickCutPage.EDITOR
         saveSessionSoon()
     }
@@ -645,9 +659,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 isTrimInputValid = true
-                restoreRecoveryNotice = null
-                hasSourceReconnect = false
-                reconnectSourceUri = null
+                dismissRestoreNotice()
                 if (!append) {
                     activeProjectId = null
                     runCatching { projectStore.setActiveId(null) }
@@ -1214,9 +1226,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         originalsFromSavedTimeline = emptyList()
         errorMessage = null
         exportRecoveryNotice = null
-        restoreRecoveryNotice = null
-        hasSourceReconnect = false
-        reconnectSourceUri = null
+        dismissRestoreNotice()
         page = QuickCutPage.PICKER
     }
 

@@ -70,6 +70,7 @@ class ProjectStoreInstrumentedTest {
             projects.setActiveId(created.id)
             assertEquals(created.id, ProjectStore(context).activeId())
             assertEquals(snapshot, projects.load(created.id))
+            assertEquals(4_000L, checkNotNull(ProjectStore(context).list().first { it.id == created.id }.durationMs))
             val updated = projects.save(snapshot.copy(playPositionMs = 700L), "수정됨", created.id)
             assertEquals(created.id, updated.id)
             assertEquals(700L, projects.load(created.id)?.playPositionMs)

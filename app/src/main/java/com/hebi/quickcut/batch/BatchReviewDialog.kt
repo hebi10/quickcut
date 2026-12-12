@@ -32,6 +32,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,8 +81,21 @@ internal fun BatchReviewDialog(
 ) {
     val palette = LocalCutPalette.current
     val files = overview.reviewedFiles
-    var fileChoices by remember(overview) { mutableStateOf(BatchExportChoicePolicy.defaults(files)) }
-    var method by remember(overview) { mutableStateOf(BatchReviewMethod.FILES) }
+    // The screen binds this state to a live review generation. Never put media or URIs in the bundle.
+    val choiceSaver = remember(overview) {
+        listSaver<Map<String, BatchExportChoice>, String>(
+            save = { choices -> files.map { choices.getValue(it.uri).name } },
+            restore = { names ->
+                if (names.size != files.size) null else files.indices.associate { index ->
+                    files[index].uri to BatchExportChoice.valueOf(names[index])
+                }
+            },
+        )
+    }
+    var fileChoices by rememberSaveable(overview, stateSaver = choiceSaver) {
+        mutableStateOf(BatchExportChoicePolicy.defaults(files))
+    }
+    var method by rememberSaveable(overview) { mutableStateOf(BatchReviewMethod.FILES) }
     var showMethods by remember(overview) { mutableStateOf(false) }
     var showFiles by remember(overview) { mutableStateOf(false) }
     var expandedFile by remember(overview) { mutableStateOf<String?>(null) }
@@ -88,7 +103,7 @@ internal fun BatchReviewDialog(
     val listState = rememberLazyListState()
     val exactChoices = remember(files) { BatchExportChoicePolicy.shortcutChoices(files, ExportMode.ALLOW_REENCODE) }
     val fastChoices = remember(files) {
-        BatchExportChoicePolicy.shortcutChoices(files, ExportMode.FAST_ONLY, adjustStarts = true)
+        BatchExportChoicePolicy.fastChoices(files)
     }
     val choices = when (method) {
         BatchReviewMethod.FILES -> fileChoices
@@ -105,7 +120,7 @@ internal fun BatchReviewDialog(
         val (first, rest) = files.partition { it.uri in changedFirst }
         first + rest
     }
-    val fastOptionAvailable = files.any { it.canRecommend }
+    val fastOptionAvailable = fastChoices.values.any { it != BatchExportChoice.SKIP }
     val noSaveReason = when {
         files.isEmpty() -> "확인할 영상이 없어요."
         saveCount > 0 -> null
@@ -179,7 +194,9 @@ internal fun BatchReviewDialog(
                                         Text(if (method == BatchReviewMethod.FILES) "잘리는 구간 확인·변경" else "잘리는 구간 확인")
                                     }
                                 }
-                                overview.storageWarning?.let { BatchReviewNote(it, caution = true) }
+                                overview.storageWarning?.let {
+                                    BatchReviewNote("전체 영상 기준 · $it", caution = true)
+                                }
                                 when (originalAction) {
                                     OriginalAction.KEEP -> Unit
                                     OriginalAction.TRASH -> BatchReviewNote(
@@ -208,7 +225,7 @@ internal fun BatchReviewDialog(
                                                 val enabled = when (option) {
                                                     BatchReviewMethod.FILES -> true
                                                     BatchReviewMethod.EXACT -> exactChoices.containsValue(BatchExportChoice.EXACT)
-                                                    BatchReviewMethod.FAST -> fastChoices.values.any { it != BatchExportChoice.SKIP }
+                                                    BatchReviewMethod.FAST -> fastOptionAvailable
                                                 }
                                                 Row(
                                                     Modifier.fillMaxWidth().heightIn(min = 48.dp)

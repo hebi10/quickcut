@@ -21,9 +21,12 @@ android {
         applicationId = "com.hebi.quickcut"
         minSdk = 29
         targetSdk = 36
-        // The override is only for the emulator's older-version installation fixture.
+        // Both the signed Play build and the older installation fixture supply an override.
         versionCode = providers.gradleProperty("quickcutTestVersionCode").orNull?.toInt() ?: 28
         versionName = "0.4.21"
+        val revision = providers.environmentVariable("GITHUB_SHA").orNull
+            ?.takeIf { it.matches(Regex("[0-9a-f]{40}")) }.orEmpty()
+        buildConfigField("String", "SOURCE_COMMIT", "\"$revision\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
@@ -52,6 +55,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     sourceSets.getByName("main") {

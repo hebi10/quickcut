@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fail closed unless all 292 API35 tests passed across isolated Media3 processes."""
+"""Fail closed unless all 292 API35 tests passed across isolated phases."""
+from collections import Counter
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
@@ -8,9 +9,14 @@ MEDIA3 = "com.hebi.quickcut.export.BackgroundMedia3ExportInstrumentedTest"
 NATIVE = "com.hebi.quickcut.media.NativeSmartCutInstrumentedTest"
 PUBLISH = "media3ProcessingPublishesAValidOutputAfterAppSwitchAndScreenOff"
 CANCEL = "cancellingOffscreenMedia3ProcessingLeavesNoGalleryOutputOrStagedWriter"
+FOREGROUND = {
+    "com.hebi.quickcut.ui.Stage18TextEditorScreensInstrumentedTest": 2,
+    "com.hebi.quickcut.ui.TrimInputInstrumentedTest": 23,
+}
 EXPECTED = {
+    "foreground": sum(FOREGROUND.values()),
     "native": 23,
-    "regular": 267,
+    "regular": 242,
     "media3_publish": 1,
     "media3_cancel": 1,
 }
@@ -47,6 +53,8 @@ def verify(folder):
             total += suite_count
         if total != count:
             raise ValueError(f"{phase}: missing test suite records")
+        if phase == "foreground" and Counter(case.get("classname") for case in cases) != FOREGROUND:
+            raise ValueError("foreground: unexpected class counts")
         for case in cases:
             identity = (case.get("classname"), case.get("name"))
             if not all(identity) or identity in seen:
@@ -55,6 +63,8 @@ def verify(folder):
                 raise ValueError(f"{phase}: a test failed or skipped: {identity}")
             if phase == "regular" and identity[0] in (MEDIA3, NATIVE):
                 raise ValueError("Isolated codec test leaked into regular process")
+            if phase == "regular" and identity[0] in FOREGROUND:
+                raise ValueError("Foreground test leaked into regular process")
             if phase == "native" and identity[0] != NATIVE:
                 raise ValueError(f"{phase}: unexpected native test identity: {identity}")
             if phase in ISOLATED and identity != ISOLATED[phase]:

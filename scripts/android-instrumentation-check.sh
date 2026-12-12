@@ -198,17 +198,22 @@ elif [[ "${QUICKCUT_EMULATOR_API:-}" == 35 ]]; then
     fi
   }
   native_suite=com.hebi.quickcut.media.NativeSmartCutInstrumentedTest
+  foreground_suites=com.hebi.quickcut.ui.Stage18TextEditorScreensInstrumentedTest,com.hebi.quickcut.ui.TrimInputInstrumentedTest
+  # These screenshots and IME checks require actual window focus. Run them before
+  # the long suite, where late Pixel Launcher ANRs have obscured the editor.
+  run_api35_phase foreground 10m \
+    "-Pandroid.testInstrumentationRunnerArguments.class=$foreground_suites"
   run_api35_phase native 10m \
     "-Pandroid.testInstrumentationRunnerArguments.class=$native_suite"
   run_api35_phase regular 20m \
-    "-Pandroid.testInstrumentationRunnerArguments.notClass=com.hebi.quickcut.export.BackgroundMedia3ExportInstrumentedTest,$native_suite"
+    "-Pandroid.testInstrumentationRunnerArguments.notClass=com.hebi.quickcut.export.BackgroundMedia3ExportInstrumentedTest,$native_suite,$foreground_suites"
   run_api35_phase media3_publish 10m \
     "-Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.export.BackgroundMedia3ExportInstrumentedTest#media3ProcessingPublishesAValidOutputAfterAppSwitchAndScreenOff"
   run_api35_phase media3_cancel 10m \
     "-Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.export.BackgroundMedia3ExportInstrumentedTest#cancellingOffscreenMedia3ProcessingLeavesNoGalleryOutputOrStagedWriter"
   rm -rf "$RESULTS"
   mkdir -p "$RESULTS/debug"
-  for phase in native regular media3_publish media3_cancel; do
+  for phase in foreground native regular media3_publish media3_cancel; do
     if [[ -f "$api35_dir/TEST-api35-$phase.xml" ]]; then
       run_checked "Restore API35 $phase XML" cp -- \
         "$api35_dir/TEST-api35-$phase.xml" "$RESULTS/debug/"

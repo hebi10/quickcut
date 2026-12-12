@@ -12,6 +12,7 @@ tests=(
   "$package.ui.Stage17AudioScreensInstrumentedTest#defaultFadeAndMutedAudioStatesProduceActualAndroidScreens"
   "$package.ui.Stage18TextEditorScreensInstrumentedTest#textEditEmptyEntrySelectedColorAndTimingCapture"
 )
+trap 'if [ $? -ne 0 ]; then mkdir -p quickcut-design-review; adb exec-out run-as com.hebi.quickcut cat files/design-review/preview_rejected.png > quickcut-design-review/preview_rejected.png || true; fi' EXIT
 classes=$(IFS=,; printf '%s' "${tests[*]}")
 gradle --no-daemon -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true \
   :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$classes"

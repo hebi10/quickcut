@@ -100,6 +100,9 @@ class Stage18TextEditorScreensInstrumentedTest {
         capture("stage18_text_selected.png")
         compose.onNodeWithTag("text-section-style").performScrollTo().performClick()
         compose.onNodeWithTag("text-color-YELLOW").performScrollTo().performClick()
+        compose.onNodeWithTag("text-layer-background").performScrollTo().performClick()
+        compose.onNodeWithTag("text-layer-size").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(154f) }
         compose.onNodeWithTag("text-section-timing").performScrollTo().performClick()
         hideImeAndWait()
         compose.onNodeWithTag("text-layer-timing").performScrollTo()
@@ -112,35 +115,44 @@ class Stage18TextEditorScreensInstrumentedTest {
             }
         }
         compose.onNodeWithTag("text-apply").assertIsDisplayed().assertIsEnabled()
-        // Seek into the layer, after the player has rebuilt the composition.
         val seek = compose.onNodeWithTag("text-preview-seek")
         val surface = compose.onNodeWithTag("text-video-preview")
+        surface.performScrollTo().assertIsDisplayed()
+        compose.waitForIdle()
+        android.os.SystemClock.sleep(1200L)
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val out = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "design-review")
         var rendered = false
-        for (step in 1..16) {
-            android.os.SystemClock.sleep(350L)
-            seek.performSemanticsAction(SemanticsActions.SetProgress) { it(1_000f + step * 60f) }
-            android.os.SystemClock.sleep(300L)
-            val bounds = surface.fetchSemanticsNode().boundsInWindow
+        for (step in 1..12) {
+            seek.performSemanticsAction(SemanticsActions.SetProgress) { it(800f + step * 85f) }
+            compose.waitForIdle()
+            android.os.SystemClock.sleep(660L)
+            val bounds = compose.onNodeWithTag("text-selected-frame").fetchSemanticsNode().boundsInWindow
+            if (!compose.activity.window.decorView.hasWindowFocus()) continue
             val image = automation.takeScreenshot() ?: continue
             try {
                 var yellow = 0
-                for (y in bounds.top.toInt().coerceAtLeast(0) until bounds.bottom.toInt().coerceAtMost(image.height) step 2) {
-                    for (x in bounds.left.toInt().coerceAtLeast(0) until bounds.right.toInt().coerceAtMost(image.width) step 2) {
+                for (y in bounds.top.toInt().coerceAtLeast(0) until bounds.bottom.toInt().coerceAtMost(image.height)) {
+                    for (x in bounds.left.toInt().coerceAtLeast(0) until bounds.right.toInt().coerceAtMost(image.width)) {
                         val pixel = image.getPixel(x, y)
-                        if (Color.red(pixel) > 220 && Color.green(pixel) in 170..242 && Color.blue(pixel) < 159) yellow++
+                        if (Color.red(pixel) > 230 && Color.green(pixel) in 180..243 &&
+                            Color.blue(pixel) in 55..150 && Color.red(pixel) - Color.blue(pixel) > 106) yellow++
                     }
                 }
-                if (yellow > 30) {
-                    rendered = true
-                    break
+                val enough = yellow > 320 && hasVisibleEditorChrome(image)
+                if (enough || step == 12) {
+                    val target = File(out, if (enough) "stage18_text_styled.png" else "preview_rejected.png")
+                    target.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                    if (enough) {
+                        rendered = true
+                        break
+                    }
                 }
             } finally {
                 image.recycle()
             }
         }
-        check(rendered) { "No visible yellow text in video preview. Do not publish this capture." }
-        capture("stage18_text_styled.png")
+        check(rendered) { "No glyphs inside selected text bounds on the saved frame." }
         Ui07aVisualEvidence.capture("ui07a_light_text.png")
         compose.runOnIdle { theme = QuickCutThemeMode.DARK }
         compose.onNodeWithTag("text-apply").assertIsDisplayed().assertIsEnabled()

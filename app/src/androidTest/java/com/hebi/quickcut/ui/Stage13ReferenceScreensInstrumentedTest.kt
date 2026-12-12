@@ -123,14 +123,18 @@ class Stage13ReferenceScreensInstrumentedTest {
     }
 
     @Test fun selectedVideoGridCapturesActualFixtureThumbnailsAndState() {
-        val uris = clips.map { Uri.fromFile(it).toString() }
+        var uris by mutableStateOf(clips.map { Uri.fromFile(it).toString() })
+        val third = File(clips.first().parentFile, "quickcut_stage13_2.mp4")
+        clips.first().copyTo(third, overwrite = true)
+        clips.add(third)
+        val added = Uri.fromFile(third).toString()
         var imported = emptyList<String>()
         var theme by mutableStateOf(QuickCutThemeMode.LIGHT)
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, 640.dp))) {
                 QuickCutTheme(modeOverride = theme) {
                     Ui07aAppSafeSurface {
-                        SelectedVideoGallery(uris, onAdd = {},
+                        SelectedVideoGallery(uris, onAdd = { uris = (uris + added).distinct() },
                             onImport = { imported = it }, onDismiss = {})
                     }
                 }
@@ -162,6 +166,10 @@ class Stage13ReferenceScreensInstrumentedTest {
         capture("stage13_gallery_one_selected.png")
         compose.onNodeWithTag("gallery-import").performClick()
         compose.runOnIdle { assertEquals(listOf(uris[0]), imported) }
+        repeat(2) { compose.onNodeWithText("영상 추가").performClick() }
+        compose.onNodeWithText("2개 선택").assertIsDisplayed()
+        compose.onNodeWithTag("gallery-import").performClick()
+        compose.runOnIdle { assertEquals(listOf(uris[0], added), imported) }
     }
 
     @Test fun largeFontProjectEmptyStateHasVisibleStartAction() {

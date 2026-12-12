@@ -114,17 +114,25 @@ internal fun StudioStartScreen(
                 3 -> "settings"
                 else -> "home"
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically) {
-                if (darkHome) StudioBrand(Modifier.weight(1f), palette, "POCKET CUT STUDIO")
-                TextButton(onClick = { onHelp(guideId) },
-                    modifier = Modifier.heightIn(min = CutSizes.touchTarget)
-                        .testTag("screen-help-$guideId")) { Text("사용법") }
+            val guide = QuickCutGuides.find(guideId)
+            val showHelp = guide == null || QuickCutGuideState.isSeen(guide)
+            if (selectedTab == 0 || showHelp) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (selectedTab == 0) {
+                        StudioBrand(Modifier.weight(1f), palette, if (darkHome) "POCKET CUT STUDIO" else "영상 편집 작업대")
+                    }
+                    if (showHelp) {
+                        TextButton(onClick = { onHelp(guideId) },
+                            modifier = Modifier.heightIn(min = CutSizes.touchTarget)
+                                .testTag("screen-help-$guideId")) { Text("사용법") }
+                    }
+                }
             }
-            FirstVisitGuideBanner(guideId, onHelp)
+            if (!showHelp) FirstVisitGuideBanner(guideId, onHelp)
             when (selectedTab) {
                 0 -> {
-                    if (darkHome) StudioHomeIntro(palette) else StudioBrand()
+                    if (darkHome) StudioHomeIntro(palette)
                     Button(
                         onClick = onQuick,
                         shape = CutShape,
@@ -153,16 +161,15 @@ internal fun StudioStartScreen(
                             )
                         }
                     }
-                    if (darkHome) {
-                        Column(verticalArrangement = Arrangement.spacedBy(CutSpacing.md)) {
-                            StudioModeCard(
-                                "일괄 편집 · 여러 영상", "같은 설정으로 여러 영상을 한 번에",
-                                CutIcons.Batch, palette = palette, onClick = onBatch,
-                            )
-                            StudioModeCard(
-                                "상세 편집", "분할 · 연결 · 순서 변경",
-                                CutIcons.Detailed, palette = palette, onClick = onSelect,
-                            )
+                    if (LocalDensity.current.fontScale >= 1.4f) {
+                        Column(verticalArrangement = Arrangement.spacedBy(CutSpacing.sm)) {
+                            HomeShortcut("일괄 편집 · 여러 영상", Modifier.fillMaxWidth(), onBatch)
+                            HomeShortcut("상세 편집", Modifier.fillMaxWidth(), onSelect)
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CutSpacing.sm)) {
+                            HomeShortcut("일괄 편집 · 여러 영상", Modifier.weight(1.4f), onBatch)
+                            HomeShortcut("상세 편집", Modifier.weight(1f), onSelect)
                         }
                     }
                     if (LocalDensity.current.fontScale >= 1.6f) {
@@ -368,6 +375,16 @@ internal fun StudioStartScreen(
             }
         }
     }
+}
+
+@Composable
+private fun HomeShortcut(title: String, modifier: Modifier, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = CutSizes.touchTarget),
+        shape = CutShape,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+    ) { Text(title) }
 }
 
 @Composable

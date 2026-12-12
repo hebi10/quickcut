@@ -38,6 +38,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,12 +94,12 @@ internal fun ProjectCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "${item.clipCount}개 클립",
+                "${item.clipCount}개 클립" + (item.durationMs?.let { " · ${formatTime(it)}" } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.secondaryText,
             )
             Text(
-                "수정 " + DateFormat.getDateInstance(DateFormat.SHORT)
+                "수정 " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                     .format(Date(item.modifiedAt)),
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.secondaryText,
@@ -197,7 +198,8 @@ internal fun SelectedVideoGallery(
 ) {
     val palette = LocalCutPalette.current
     val context = LocalContext.current.applicationContext
-    var selected by remember(uris) { mutableStateOf(uris.toSet()) }
+    var excluded by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    val selected = remember(uris, excluded) { uris.toSet() - excluded.toSet() }
     Column(
         Modifier.fillMaxSize().background(palette.background).padding(CutSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(CutSpacing.md),
@@ -250,7 +252,7 @@ internal fun SelectedVideoGallery(
                             if (isSelected) palette.accent else palette.border, CutShape)
                             .testTag("gallery-item-$index")
                             .clickable {
-                                selected = if (isSelected) selected - uri else selected + uri
+                                excluded = if (isSelected) excluded + uri else excluded - uri
                             }
                             .semantics {
                                 stateDescription = if (isSelected) "선택됨, ${selectedOrder}번째 영상"

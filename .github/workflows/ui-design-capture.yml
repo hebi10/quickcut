@@ -9,7 +9,7 @@ on:
         options: [editor, home]
         default: editor
   push:
-    branches: [codex/ui-design-20261103]
+    branches: [codex/quickcut-store-recapture-20261212]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

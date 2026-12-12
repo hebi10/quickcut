@@ -79,6 +79,7 @@ class Stage13ReferenceScreensInstrumentedTest {
                 clipCount = index + 1,
                 thumbnailUri = Uri.fromFile(clip).toString(),
                 thumbnailTimeMs = 1_000L,
+                durationMs = MediaReader.metadata(InstrumentationRegistry.getInstrumentation().targetContext, Uri.fromFile(clip)).durationMs * (index + 1),
             )
         }
         compose.setContent {

@@ -30,6 +30,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
@@ -146,13 +147,24 @@ class EditorDesignInstrumentedTest {
         compose.onNode(hasText("앞뒤 구간 자르기") and isSelected()).assertIsDisplayed()
         capture("editor_design_batch_menu")
         compose.onNode(hasText("앞뒤 구간 자르기") and isSelected()).performClick()
-        compose.runOnUiThread {
-            batch.addVideos(InstrumentationRegistry.getInstrumentation().targetContext, listOf(Uri.fromFile(source)))
+        val samples = listOf(source) + listOf("여행_02", "여행_03").map {
+            source.copyTo(File(source.parentFile, "$it.mp4"), overwrite = true)
         }
-        compose.waitUntil(25_000L) { batch.files.size == 1 && !batch.isImporting }
-        compose.onNodeWithTag("batch-save").assertIsEnabled()
-        compose.onNodeWithTag("batch-mode").performScrollTo()
-        capture("editor_design_batch_selected")
+        try {
+            compose.runOnUiThread {
+                batch.saveDateMode = com.hebi.quickcut.media.SaveDateMode.CURRENT
+                batch.addVideos(InstrumentationRegistry.getInstrumentation().targetContext,
+                    samples.map { Uri.fromFile(it) })
+            }
+            compose.waitUntil(25_000L) { batch.files.size == 3 && !batch.isImporting }
+            compose.onNodeWithTag("batch-save").assertIsEnabled()
+            compose.onNodeWithTag("batch-save-summary")
+                .assertTextContains("선택 3개 · 예상 저장 3개 · 제외 0개")
+            compose.onNodeWithTag("batch-mode").performScrollTo()
+            capture("editor_design_batch_selected")
+        } finally {
+            samples.drop(1).forEach { it.delete() }
+        }
         compose.onNodeWithText("템플릿·저장 옵션 펼치기").performScrollTo().performClick()
         compose.onNodeWithTag("batch-date").performScrollTo().assertIsDisplayed()
         capture("editor_design_batch_options")

@@ -29,6 +29,8 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.ViewCompat
@@ -90,7 +92,7 @@ class Stage18TextEditorScreensInstrumentedTest {
         compose.onNodeWithTag("ui05a-selected-text-layer").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("text-invalid").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("text-apply").assertIsNotEnabled()
-        compose.onNodeWithTag("text-layer-input").performTextInput("테스트 영상 문구")
+        compose.onNodeWithTag("text-layer-input").performTextInput("여름 바다")
         compose.onNodeWithTag("text-apply").assertIsEnabled()
         hideImeAndWait()
         compose.onNodeWithTag("text-layer-input").performScrollTo().assertIsDisplayed()
@@ -110,6 +112,34 @@ class Stage18TextEditorScreensInstrumentedTest {
             }
         }
         compose.onNodeWithTag("text-apply").assertIsDisplayed().assertIsEnabled()
+        // Seek into the layer, after the player has rebuilt the composition.
+        val seek = compose.onNodeWithTag("text-preview-seek")
+        val surface = compose.onNodeWithTag("text-video-preview")
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        var rendered = false
+        for (step in 1..16) {
+            android.os.SystemClock.sleep(350L)
+            seek.performSemanticsAction(SemanticsActions.SetProgress) { it(1_000f + step * 60f) }
+            android.os.SystemClock.sleep(300L)
+            val bounds = surface.fetchSemanticsNode().boundsInWindow
+            val image = automation.takeScreenshot() ?: continue
+            try {
+                var yellow = 0
+                for (y in bounds.top.toInt().coerceAtLeast(0) until bounds.bottom.toInt().coerceAtMost(image.height) step 2) {
+                    for (x in bounds.left.toInt().coerceAtLeast(0) until bounds.right.toInt().coerceAtMost(image.width) step 2) {
+                        val pixel = image.getPixel(x, y)
+                        if (Color.red(pixel) > 220 && Color.green(pixel) in 170..242 && Color.blue(pixel) < 159) yellow++
+                    }
+                }
+                if (yellow > 30) {
+                    rendered = true
+                    break
+                }
+            } finally {
+                image.recycle()
+            }
+        }
+        check(rendered) { "No visible yellow text in video preview. Do not publish this capture." }
         capture("stage18_text_styled.png")
         Ui07aVisualEvidence.capture("ui07a_light_text.png")
         compose.runOnIdle { theme = QuickCutThemeMode.DARK }

@@ -77,6 +77,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.hebi.quickcut.editor.EditorViewModel
+import com.hebi.quickcut.editor.OriginalAction
 import com.hebi.quickcut.editor.EditTimeline
 import com.hebi.quickcut.editor.TrimInput
 import com.hebi.quickcut.editor.TrimInput.millisValue
@@ -103,6 +104,7 @@ fun QuickTrimScreen(
     onSaveOptions: () -> Unit,
     onHelp: (String) -> Unit = {},
     onFastSave: (() -> Unit)? = null,
+    originalAction: OriginalAction = OriginalAction.KEEP,
 ) {
     val palette = LocalCutPalette.current
     val clip = model.timeline.clips.singleOrNull() ?: return
@@ -345,6 +347,8 @@ fun QuickTrimScreen(
                         onSave = { saveValidated(onSave) },
                         onSaveOptions = { saveValidated(onSaveOptions) },
                         onFastSave = onFastSave?.let { { saveValidated(it) } },
+                        originalAction = originalAction,
+                        onKeepOriginal = { settings.saveOriginalAction(OriginalAction.KEEP) },
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                 }
@@ -369,6 +373,8 @@ fun QuickTrimScreen(
                     onSave = { saveValidated(onSave) },
                     onSaveOptions = { saveValidated(onSaveOptions) },
                     onFastSave = onFastSave?.let { { saveValidated(it) } },
+                    originalAction = originalAction,
+                    onKeepOriginal = { settings.saveOriginalAction(OriginalAction.KEEP) },
                     modifier = Modifier.fillMaxWidth().weight(1.4f),
                 )
             }
@@ -478,6 +484,8 @@ private fun QuickTrimControls(
     onSave: () -> Unit,
     onSaveOptions: () -> Unit,
     onFastSave: (() -> Unit)?,
+    originalAction: OriginalAction,
+    onKeepOriginal: () -> Unit,
     modifier: Modifier,
 ) {
     val palette = LocalCutPalette.current
@@ -665,6 +673,13 @@ private fun QuickTrimControls(
                     Text("최대 1초 차이의 추천 구간을 적용할 수 있습니다. 원본은 유지합니다.",
                         color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
                 }
+                if (originalAction != OriginalAction.KEEP) {
+                    Text("원본을 옮기거나 삭제하면 이 영상을 쓰는 프로젝트가 열리지 않을 수 있습니다.",
+                        color = palette.warning, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = onKeepOriginal,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("quick-keep-original"),
+                        shape = CutShape) { Text("원본 유지로 변경") }
+                }
                 Text("저장 전 처리 방식을 확인합니다. 마지막 시간 설정은 자동으로 저장됩니다.",
                     color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(
@@ -687,7 +702,17 @@ private fun QuickTrimControls(
                 Icon(CutIcons.Save, contentDescription = null,
                     modifier = Modifier.size(CutSizes.icon))
                 Spacer(Modifier.width(CutSpacing.sm))
-                Text("영상 저장", fontWeight = FontWeight.SemiBold)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("영상 저장", fontWeight = FontWeight.SemiBold)
+                    if (originalAction != OriginalAction.KEEP) {
+                        Text(
+                            if (originalAction == OriginalAction.DELETE) "원본 영구 삭제 요청 예정"
+                            else "원본 휴지통 이동 요청 예정",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.testTag("quick-original-warning"),
+                        )
+                    }
+                }
         }
         }
 }

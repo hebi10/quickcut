@@ -261,6 +261,21 @@ class BatchFastAdjustmentInstrumentedTest {
         composeRule.onNodeWithTag("batch-review-changed-files").assertDoesNotExist()
         assertFalse(model.isRunning)
         assertTrue(model.files.single().savedOutputUri == null)
+
+        val directUri = file.uri + "-copy"
+        val timeline = checkNotNull(file.requested)
+        val direct = file.copy(uri = directUri, fastAvailable = true, reencodeRequired = false,
+            suggestion = null, requested = timeline.copy(clips = timeline.clips.map { it.copy(uri = directUri) }))
+        val mixed = review.copy(reviewedFiles = listOf(direct, file.copy(suggestion = null)))
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                QuickCutTheme { BatchReviewDialog(mixed, null, {}, {}, {}, {}) }
+            }
+        }
+        selectReviewMethod("fast")
+        composeRule.onNodeWithTag("batch-review-submit").assertTextContains("영상 1개 저장")
+        composeRule.onNodeWithTag("batch-review-changed-files").assertDoesNotExist()
+        assertFalse(model.isRunning)
     }
 
     @Test

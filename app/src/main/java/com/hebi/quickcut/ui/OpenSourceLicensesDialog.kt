@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.hebi.quickcut.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -28,14 +29,10 @@ import kotlinx.coroutines.withContext
 internal fun OpenSourceLicensesDialog(onDismiss: () -> Unit) {
     val palette = LocalCutPalette.current
     val context = LocalContext.current
-    val sourceReleaseUrl = remember(context) {
-        @Suppress("DEPRECATION")
-        val version = runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull()
-        "https://github.com/hebi10/quickcut/releases" +
-            (version?.takeIf(String::isNotBlank)?.let { "/tag/v$it" } ?: "")
-    }
+    val repository = "https://github.com/hebi10/quickcut"
+    val revision = BuildConfig.SOURCE_COMMIT
+    val source = if (revision.isBlank()) null else "$repository/tree/$revision"
+    val guide = "$repository/blob/main/docs/BUILD_SOURCES.md"
     var names by remember { mutableStateOf<List<String>>(emptyList()) }
     var selected by remember { mutableStateOf<String?>(null) }
     var contents by remember { mutableStateOf("") }
@@ -62,12 +59,23 @@ internal fun OpenSourceLicensesDialog(onDismiss: () -> Unit) {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SelectionContainer {
-                        Text("QuickCut에 포함된 소프트웨어의 저작권과 사용 조건입니다. " +
-                            "이 통합판은 GPLv3에 따라 제공됩니다.\n\n" +
-                            "이 버전의 전체 대응 소스와 빌드 안내는 아래 릴리스의 " +
-                            "source.tar.gz 및 source-guide.md에서 받을 수 있습니다.\n" +
-                            "$sourceReleaseUrl\n\n" +
-                            "개발 저장소:\nhttps://github.com/hebi10/quickcut")
+                        Text(buildString {
+                            appendLine("QuickCut ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                            appendLine("이 통합판은 GPLv3에 따라 제공됩니다.")
+                            appendLine()
+                            if (source != null) {
+                                appendLine("이 빌드의 앱 소스")
+                                appendLine(source)
+                                appendLine("대응 소스 파일명")
+                                appendLine("quickcut-corresponding-source-${revision.take(12)}.tar.gz")
+                            } else {
+                                appendLine("이 빌드에 소스 커밋 정보가 없습니다.")
+                            }
+                            appendLine()
+                            appendLine("빌드별 대응 소스와 빌드 방법")
+                            appendLine(guide)
+                            append("소스 문의 시 위 버전과 괄호 안의 빌드 번호를 알려 주세요.")
+                        })
                     }
                     names.forEach { name ->
                         TextButton(onClick = { selected = name }, shape = CutShape,

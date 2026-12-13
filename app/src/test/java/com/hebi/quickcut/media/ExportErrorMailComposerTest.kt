@@ -39,6 +39,16 @@ class ExportErrorMailComposerTest {
         assertFalse(report.body.contains("at com.hebi"))
     }
 
+    @Test fun reportUsesTheRecordedBuildAndKeepsLegacyReportsUnattributed() {
+        val legacy = failed()
+        val current = legacy.copy(facts = legacy.facts.copy(versionCode = 49))
+        val report = checkNotNull(ExportErrorMailComposer.forFailure(current))
+        assertTrue(report.subject.contains("0.4.21 (49)"))
+        assertTrue(report.body.contains("0.4.21 (49)"))
+        assertTrue(legacy.text.contains("빌드 번호 미상"))
+        assertNull(ExportErrorMailComposer.forFailure(current.copy(facts = current.facts.copy(versionCode = -1))))
+    }
+
     @Test fun nonFailureOrMalformedDiagnosticsCannotBecomeAnErrorReport() {
         assertNull(ExportErrorMailComposer.forFailure(failed().copy(status = ExportDiagnosticStatus.COMPLETE)))
         assertNull(ExportErrorMailComposer.forFailure(failed().copy(status = ExportDiagnosticStatus.CANCELLED)))

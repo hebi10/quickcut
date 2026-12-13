@@ -49,6 +49,9 @@ class ThemeModeInstrumentedTest {
         }
         compose.onNodeWithText("빠른 자르기 시작").assertIsDisplayed()
         capture("theme_light_home.png", light = true)
+        compose.onNodeWithText("일괄 편집 · 여러 영상").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("상세 편집").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("빠른 자르기 시작").performScrollTo()
         captureUi03aTabs("light", light = true)
         compose.runOnIdle { mode = QuickCutThemeMode.DARK }
         compose.onNodeWithText("빠른 자르기 시작").assertIsDisplayed()

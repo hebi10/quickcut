@@ -41,13 +41,15 @@ internal data class ExportDiagnosticFacts(
     val audioSampleRate: Int? = null,
     val cacheAvailableBytes: Long? = null,
     val galleryAvailableBytes: Long? = null,
+    val versionCode: Int? = null,
 ) {
     fun text(stage: ExportStage, status: String, elapsedMs: Long,
              reasons: ExportDiagnostics, method: String?, failureType: String?,
              operationId: String? = null, stageMs: Map<ExportStage, Long> = emptyMap()): String = buildString {
         appendLine("QuickCut 기기 내 작업 진단")
         operationId?.let { appendLine("작업 ID: $it") }
-        appendLine("앱: ${safeLabel(app)}")
+        val build = versionCode?.toString() ?: "빌드 번호 미상"
+        appendLine("앱: ${safeLabel(app)} ($build)")
         appendLine("기기: ${safeLabel(device)} / Android API $androidApi")
         appendLine("상태: ${safeLabel(status)} / 단계: ${stage.label}")
         appendLine("경과 시간(ms): $elapsedMs")
@@ -71,6 +73,7 @@ internal data class ExportDiagnosticFacts(
     /** Optional malformed metadata must not hide a final operation outcome. */
     internal fun sanitized(): ExportDiagnosticFacts = copy(
         app = safeLabel(app), device = safeLabel(device),
+        versionCode = versionCode?.takeIf { it > 0 },
         sourceBytes = sourceBytes?.takeIf { it >= 0 },
         videoMime = videoMime?.takeIf { it == safeMime(it) },
         audioMime = audioMime?.takeIf { it == safeMime(it) },
@@ -81,6 +84,7 @@ internal data class ExportDiagnosticFacts(
         galleryAvailableBytes = galleryAvailableBytes?.takeIf { it >= 0 })
 
     internal fun isValid(): Boolean = androidApi in 1..999 && sourceCount >= 0 && clipCount >= 0 &&
+        (versionCode == null || versionCode > 0) &&
         sourceDurationMs >= 0 && retainedDurationUs >= 0 && app.length <= 96 && device.length <= 96 &&
         !app.contains('/') && !device.contains('/') && !app.contains('\n') && !device.contains('\n') &&
         listOf(sourceBytes, cacheAvailableBytes, galleryAvailableBytes).all { it == null || it >= 0 } &&

@@ -15,7 +15,8 @@ internal object ExportErrorMailComposer {
         val version = record.facts.app.replace(Regex("[^A-Za-z0-9._-]"), "").take(32)
             .ifBlank { "unknown" }
         val failure = record.failureType ?: "Exception"
-        val subject = "QuickCut " + version + " 오류 제보 · " + failure +
+        val build = record.facts.versionCode?.let { " ($it)" }.orEmpty()
+        val subject = "QuickCut " + version + build + " 오류 제보 · " + failure +
             " · " + record.operationId.take(8)
         val body = buildString {
             appendLine("QuickCut 오류 제보")

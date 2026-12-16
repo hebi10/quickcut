@@ -6,7 +6,7 @@ on:
       capture_scope:
         description: Focused screen group
         type: choice
-        options: [editor, home, store]
+        options: [editor, home, store, review]
         default: editor
   push:
     branches: [codex/ui-design-20261103]

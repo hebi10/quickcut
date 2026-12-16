@@ -54,6 +54,17 @@ class Stage17AudioScreensInstrumentedTest {
 
     @Test fun defaultFadeAndMutedAudioStatesProduceActualAndroidScreens() {
         val uri = Uri.fromFile(input).toString()
+        // This 8 s AAC tone spans more than 300 decode buffers. Its tail is not silent.
+        val measured = kotlinx.coroutines.runBlocking {
+            com.hebi.quickcut.media.AudioWaveformReader.read(
+                InstrumentationRegistry.getInstrumentation().targetContext, Uri.fromFile(input),
+                0L, 8_000L, bars = 96,
+            )
+        }
+        val peaks = requireNotNull(measured).peaks
+        check(peaks.size == 96 && peaks.takeLast(6).all { it > 0.01f }) {
+            "The final half-second of the reference tone must be represented"
+        }
         var clip by mutableStateOf(VideoClip(1, uri, 8_000, hasAudio = true))
         var applied: Pair<AudioAdjustment, Boolean>? = null
         var theme by mutableStateOf(QuickCutThemeMode.LIGHT)

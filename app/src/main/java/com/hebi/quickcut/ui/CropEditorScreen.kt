@@ -58,7 +58,6 @@ import com.hebi.quickcut.editor.CropGeometry
 import com.hebi.quickcut.editor.CropRatio
 import com.hebi.quickcut.editor.CropRegion
 import com.hebi.quickcut.editor.VideoClip
-import com.hebi.quickcut.media.MediaReader
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -85,7 +84,7 @@ fun CropEditorScreen(
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val retriever = MediaMetadataRetriever()
-                val (width, height) = try {
+                try {
                     retriever.setDataSource(context.applicationContext, Uri.parse(clip.uri))
                     val originalW = retriever.extractMetadata(
                         MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
@@ -93,14 +92,20 @@ fun CropEditorScreen(
                         MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
                     val rotation = retriever.extractMetadata(
                         MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-                    if (rotation % 180 != 0) originalH to originalW
-                    else originalW to originalH
+                    val (width, height) = if (rotation % 180 != 0) originalH to originalW
+                        else originalW to originalH
+                    require(width > 0 && height > 0)
+                    // A single detail frame for the full preview. Keep it out of the strip cache.
+                    val frame = runCatching {
+                        retriever.getScaledFrameAtTime(
+                            clip.startMs.coerceAtLeast(0L) * 1_000L,
+                            MediaMetadataRetriever.OPTION_CLOSEST, 1080, 1080,
+                        )
+                    }.getOrNull()
+                    CropPreviewSource(width, height, frame)
                 } finally {
                     retriever.release()
                 }
-                require(width > 0 && height > 0)
-                CropPreviewSource(width, height,
-                    MediaReader.thumbnail(context.applicationContext, Uri.parse(clip.uri), clip.startMs, exact = true))
             }.getOrElse { CropPreviewSource(0, 0, null) }
         }
     }

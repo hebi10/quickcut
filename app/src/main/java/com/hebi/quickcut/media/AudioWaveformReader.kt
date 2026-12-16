@@ -60,7 +60,9 @@ object AudioWaveformReader {
             var decoded = 0
             var sampledFrames = 0
             val deadline = SystemClock.elapsedRealtime() + 2_800L
-            while (!outputEnded && SystemClock.elapsedRealtime() < deadline && decoded < 300) {
+            // 15 seconds of 96 kHz AAC alone takes over 1,400 output buffers. The time
+            // window and wall-clock budget remain the primary limits on decoder work.
+            while (!outputEnded && SystemClock.elapsedRealtime() < deadline && decoded < 2_048) {
                 if (!inputEnded) {
                     val inputIndex = decoder.dequeueInputBuffer(10_000L)
                     if (inputIndex >= 0) {
@@ -121,7 +123,8 @@ object AudioWaveformReader {
                     }
                 }
             }
-            if (sampledFrames == 0) return null
+            // A timeout or decoder limit is not silence at the end of the sound.
+            if (sampledFrames == 0 || !outputEnded) return null
             return AudioWaveform(peaks.toList(), sampledMs)
         } finally {
             runCatching { decoder?.stop() }

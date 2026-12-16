@@ -113,6 +113,14 @@ class Stage18TextEditorScreensInstrumentedTest {
         compose.onNodeWithTag("text-layer-input").performTextReplacement("")
         compose.onNodeWithTag("text-layer-input").performTextInput("테스트 영상 문구")
         compose.onNodeWithTag("text-apply").assertIsEnabled()
+        val short = TextLayer(1L, "가", 0L, 1_000L)
+        val small = com.hebi.quickcut.media.TextOverlayEffects.selectionBounds(short)
+        val long = com.hebi.quickcut.media.TextOverlayEffects.selectionBounds(
+            short.copy(text = "동해안 여름 산책", size = 135),
+        )
+        val multi = com.hebi.quickcut.media.TextOverlayEffects.selectionBounds(short.copy(text = "가\n나"))
+        check(long.width() > 5 * small.width() && long.height() > small.height())
+        check(multi.height() > small.height() && multi.width() < 1.5f * small.width())
         hideImeAndWait()
         compose.onNodeWithTag("text-layer-input").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("text-apply").assertIsDisplayed().assertIsEnabled()

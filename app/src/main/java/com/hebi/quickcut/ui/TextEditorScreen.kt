@@ -42,9 +42,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,16 +95,49 @@ fun TextEditorScreen(
     onCancel: () -> Unit,
     onHelp: (String) -> Unit = {},
 ) {
+    key(clip.id, clip.uri, clip.startUs, clip.endUs) {
+        TextEditorContent(clip, onApply, onCancel, onHelp)
+    }
+}
+
+@OptIn(UnstableApi::class, ExperimentalApi::class)
+@kotlin.OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun TextEditorContent(
+    clip: VideoClip,
+    onApply: (List<TextLayer>) -> Unit,
+    onCancel: () -> Unit,
+    onHelp: (String) -> Unit,
+) {
     val palette = LocalCutPalette.current
     BackHandler(onBack = onCancel)
     val context = LocalContext.current
     val player = remember(context) { CompositionPlayer.Builder(context.applicationContext).build() }
-    DisposableEffect(player) { onDispose { player.release() } }
-    var layers by remember(clip.id, clip.uri, clip.startMs, clip.endMs) {
+    val layerSaver = remember(clip) {
+        listSaver<List<TextLayer>, Any>(
+            save = { clip.saveTextDraft(it) },
+            restore = { clip.restoreTextDraft(it) },
+        )
+    }
+    var layers by rememberSaveable(stateSaver = layerSaver) {
         mutableStateOf(clip.textLayers)
     }
-    var selectedId by remember(clip.id) { mutableStateOf(layers.firstOrNull()?.id) }
-    var positionMs by remember(clip.id) { mutableStateOf(0L) }
+    var selectedId by rememberSaveable { mutableStateOf(layers.firstOrNull()?.id) }
+    var positionMs by rememberSaveable { mutableStateOf(0L) }
+    var playing by remember(player) { mutableStateOf(false) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) positionMs = clip.durationMs
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+        }
+    }
     var previewFailure by remember(clip.id) { mutableStateOf<String?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewActive = rememberAuxiliaryPreviewActive(
@@ -114,12 +149,24 @@ fun TextEditorScreen(
         onError = { previewFailure = "영상 미리보기를 정지하지 못했습니다." },
     )
     val current = layers.firstOrNull { it.id == selectedId }
+    var startDraft by rememberSaveable(current?.id, current?.startMs) {
+        mutableStateOf(current?.let { TrimInput.secondsText(it.startMs) }.orEmpty())
+    }
+    var endDraft by rememberSaveable(current?.id, current?.endMs) {
+        mutableStateOf(current?.let { TrimInput.secondsText(it.endMs) }.orEmpty())
+    }
+    val pendingTiming = current != null && !current.matchesTimingInput(startDraft, endDraft)
     val valid = layers.all { TextLayerPolicy.isValid(it, clip.durationMs) }
     val previewLayers = layers.filter { TextLayerPolicy.isValid(it, clip.durationMs) }
 
     fun seekWhenReady(targetMs: Long) {
-        if (previewCanLoadMedia(lifecycleOwner) && player.playbackState == Player.STATE_READY) {
-            runCatching { player.seekTo(targetMs) }
+        if (previewCanLoadMedia(lifecycleOwner) &&
+            (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED)) {
+            runCatching {
+                if (player.playbackState == Player.STATE_ENDED) player.pause()
+                player.seekTo(targetMs)
+                previewFailure = null
+            }
                 .onFailure { previewFailure = "영상 미리보기 위치를 변경하지 못했습니다." }
         }
     }
@@ -242,9 +289,15 @@ fun TextEditorScreen(
                 OutlinedButton(
                     onClick = {
                         if (!previewCanLoadMedia(lifecycleOwner)) return@OutlinedButton
-                        if (player.playbackState == Player.STATE_READY) {
+                        val state = player.playbackState
+                        if (state == Player.STATE_READY || state == Player.STATE_ENDED) {
                             runCatching {
-                                if (player.isPlaying) player.pause() else player.play()
+                                if (state == Player.STATE_ENDED) {
+                                    player.seekTo(0L)
+                                    positionMs = 0L
+                                    player.play()
+                                } else if (player.isPlaying) player.pause() else player.play()
+                                previewFailure = null
                             }.onFailure { previewFailure = "영상 미리보기를 재생하지 못했습니다." }
                         } else {
                             previewFailure = "영상 미리보기가 준비된 후 다시 시도해 주세요."
@@ -252,7 +305,7 @@ fun TextEditorScreen(
                     },
                     enabled = previewActive,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("text-preview-play"),
-                ) { Text(if (player.isPlaying) "정지" else "재생") }
+                ) { Text(if (playing) "정지" else "재생") }
                 Text(formatTime(positionMs), color = palette.secondaryText)
                 Spacer(Modifier.weight(1f))
                 Text(formatTime(clip.durationMs), color = palette.secondaryText)
@@ -283,6 +336,7 @@ fun TextEditorScreen(
             ) {
                 layers.forEach { item ->
                     OutlinedButton(
+                        enabled = !pendingTiming || item.id == selectedId,
                         onClick = {
                             selectedId = item.id
                             positionMs = item.startMs
@@ -300,7 +354,8 @@ fun TextEditorScreen(
                     }
                 }
                 OutlinedButton(
-                    enabled = layers.size < TextLayerPolicy.MAX_LAYERS,
+                    enabled = !pendingTiming && layers.size < TextLayerPolicy.MAX_LAYERS &&
+                        clip.durationMs >= TextLayerPolicy.MIN_DURATION_MS,
                     onClick = {
                         val layer = TextLayerPolicy.newLayer(layers, clip.durationMs, positionMs)
                         layers = layers + layer
@@ -314,12 +369,6 @@ fun TextEditorScreen(
             }
             if (current != null) {
                 var activeSection by rememberSaveable(current.id) { mutableStateOf("content") }
-                var startDraft by remember(current.id, current.startMs) {
-                    mutableStateOf(TrimInput.secondsText(current.startMs))
-                }
-                var endDraft by remember(current.id, current.endMs) {
-                    mutableStateOf(TrimInput.secondsText(current.endMs))
-                }
                 val enteredRange = TrimInput.selectedRange(
                     startDraft, endDraft, clip.durationMs,
                 )
@@ -472,6 +521,8 @@ fun TextEditorScreen(
                     shape = CutShape,
                 ) { Text("이 텍스트 제거") }
             }
+            if (pendingTiming) Text("표시 시간에서 입력한 값을 확인하고 ‘표시 시간 적용’을 눌러 주세요.",
+                color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
             if (!valid) Text("텍스트는 1~80자, 최대 3줄(한 줄 32자), 최소 0.1초로 설정해 주세요.",
                 color = palette.error, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("text-invalid"))
@@ -486,7 +537,7 @@ fun TextEditorScreen(
                 modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("취소") }
             Button(
                 onClick = { onApply(layers) },
-                enabled = valid, shape = CutShape,
+                enabled = valid && !pendingTiming, shape = CutShape,
                 modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("text-apply"),
             ) { Text("텍스트 적용") }
         }

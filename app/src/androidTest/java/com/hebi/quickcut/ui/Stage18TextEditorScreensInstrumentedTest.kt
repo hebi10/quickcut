@@ -12,6 +12,7 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import com.hebi.quickcut.settings.QuickCutThemeMode
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.ViewCompat
@@ -40,6 +42,7 @@ import com.hebi.quickcut.editor.TextLayer
 import com.hebi.quickcut.editor.VideoClip
 import java.io.File
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -118,6 +121,8 @@ class Stage18TextEditorScreensInstrumentedTest {
     }
 
     @Test fun largeFontTabletRendersPinnedApplyAndMultipleLayers() {
+        var visible by mutableStateOf(true)
+        var applied: List<TextLayer>? = null
         val clip = VideoClip(1, Uri.fromFile(source).toString(), 3_000, textLayers = listOf(
             TextLayer(1L, "QuickCut Test", 0L, 2_800L),
             TextLayer(2L, "두 번째 문구", 200L, 2_800L),
@@ -127,7 +132,10 @@ class Stage18TextEditorScreensInstrumentedTest {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(1.6f)) {
                     QuickCutTheme {
                         Box(Modifier.fillMaxSize().background(LocalCutPalette.current.background).safeDrawingPadding()) {
-                            TextEditorScreen(clip, onApply = {}, onCancel = {})
+                            val state = rememberSaveableStateHolder()
+                            if (visible) state.SaveableStateProvider("text-editor") {
+                                TextEditorScreen(clip, onApply = { applied = it }, onCancel = {})
+                            }
                         }
                     }
                 }
@@ -136,8 +144,22 @@ class Stage18TextEditorScreensInstrumentedTest {
         compose.onNodeWithTag("text-apply").assertIsDisplayed()
         compose.onNodeWithTag("text-apply").assertIsEnabled()
         capture("stage18_text_largefont.png")
+        compose.onNodeWithTag("text-layer-2").performScrollTo().performClick()
+        compose.onNodeWithTag("text-layer-input").performScrollTo().performTextReplacement("수정 중")
         compose.onNodeWithTag("text-section-timing").performScrollTo().performClick()
         compose.onNodeWithTag("ui05a-text-timing-fields").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("text-end-seconds").performScrollTo().performTextReplacement("1.5")
+        compose.onNodeWithTag("text-apply").assertIsNotEnabled()
+        compose.runOnIdle { visible = false }
+        compose.onNodeWithTag("text-apply").assertDoesNotExist()
+        compose.runOnIdle { visible = true }
+        compose.onNodeWithTag("text-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("text-time-apply").performScrollTo().performClick()
+        compose.onNodeWithTag("text-apply").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(clip.textLayers.first(), applied?.first())
+            assertEquals(clip.textLayers.last().copy(text = "수정 중", endMs = 1_500L), applied?.last())
+        }
     }
 
     private fun hideImeAndWait() {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,13 +28,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Button
@@ -62,9 +58,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,6 +90,7 @@ import com.hebi.quickcut.ui.QuickCutDialogHeading
 import com.hebi.quickcut.ui.CutPanelShape
 import com.hebi.quickcut.ui.CutDialogShape
 import com.hebi.quickcut.ui.CutShape
+import com.hebi.quickcut.ui.CutSmallShape
 import com.hebi.quickcut.ui.CutInfoSection
 import com.hebi.quickcut.ui.FirstVisitGuideBanner
 import com.hebi.quickcut.ui.exportReportText
@@ -116,6 +115,7 @@ fun BatchScreen(
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     val canModifyQueue = canModifyBatchQueue(model.isRunning, model.isRecovering, model.isImporting)
     var pendingGeneration by rememberSaveable { mutableStateOf<Long?>(null) }
     var pendingRetry by rememberSaveable { mutableStateOf(false) }
@@ -129,6 +129,7 @@ fun BatchScreen(
     var showTemplateManager by rememberSaveable { mutableStateOf(false) }
     var showPreciseInput by rememberSaveable { mutableStateOf(false) }
     val visibleTemplate = model.previewTemplate()
+    val preview = BatchPreviewEstimate.counts(model.files, visibleTemplate, model.saveDateMode)
     val canEditTimes = canModifyQueue && !inspecting && !model.hasUnresolvedRecovery &&
         model.draftMode == BatchClipMode.REMOVE_EDGES && visibleTemplate != null
     var showStopConfirmation by rememberSaveable { mutableStateOf(false) }
@@ -175,16 +176,24 @@ fun BatchScreen(
     }
     BackHandler(onBack = guardedBack)
 
-    val templateEditor: @Composable () -> Unit = {
-        TemplateEditor(model, onSelectVideos, { showTemplateManager = true },
-            showPreciseInput, { showPreciseInput = !showPreciseInput })
-    }
     BoxWithConstraints(Modifier.fillMaxSize().background(palette.background)) {
         val fontScale = LocalDensity.current.fontScale
         val singleScroll = BatchLayoutPolicy.singleScroll(maxHeight.value, fontScale)
         val actionsMaxHeight = maxHeight * 0.45f
-        if (!singleScroll && maxWidth >= 840.dp &&
-            maxWidth / fontScale >= 700.dp) {
+        val sideBySide = !singleScroll && maxWidth >= 840.dp && maxWidth / fontScale >= 700.dp
+        val listState = rememberLazyListState()
+        val templateEditor: @Composable () -> Unit = {
+            TemplateEditor(model, onSelectVideos, { showTemplateManager = true },
+                showPreciseInput, { showPreciseInput = !showPreciseInput },
+                onShowFiles = {
+                    focusManager.clearFocus()
+                    // On phones the file header and all file rows end the scrolling content.
+                    val header = if (sideBySide) 0 else
+                        (listState.layoutInfo.totalItemsCount - model.files.size - 1).coerceAtLeast(0)
+                    scope.launch { listState.scrollToItem(header) }
+                })
+        }
+        if (sideBySide) {
             Row(Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier.width(390.dp)
@@ -199,8 +208,9 @@ fun BatchScreen(
                     Modifier.weight(1f).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    BatchFileHeader(model)
+                    BatchFileHeader(model, preview)
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.weight(1f).fillMaxWidth().testTag("batch-file-list"),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -216,61 +226,54 @@ fun BatchScreen(
                         Modifier.fillMaxWidth().heightIn(max = actionsMaxHeight)
                             .verticalScroll(rememberScrollState()),
                     ) {
-                        BatchProgress(model)
-                        BatchActions(model, requestExport, inspecting) { showStopConfirmation = true }
+                        if (model.isRecovering || model.runState != BatchRunState.SETUP) {
+                            BatchProgress(model)
+                        }
+                        BatchActions(model, preview, requestExport, inspecting) { showStopConfirmation = true }
                     }
-                }
-            }
-        } else if (singleScroll) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)
-                    .testTag("batch-file-list"),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item { BatchHeader(guardedBack, helpEnabled) { onHelp("batch") } }
-                if (helpEnabled) item { FirstVisitGuideBanner("batch", onHelp) }
-                item { templateEditor() }
-                item { BatchFileHeader(model) }
-                item { BatchProgress(model) }
-                item {
-                    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                        BatchActions(model, requestExport, inspecting) { showStopConfirmation = true }
-                    }
-                }
-                items(model.files, key = { it.uri }) { file ->
-                    BatchFileRow(
-                        file, visibleTemplate, model.saveDateMode, model.currentExportStage,
-                        canModifyQueue, model::removeVideo,
-                        onEditTimes = if (canEditTimes) ({ editingUri = it }) else null
-                    )
                 }
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)
-                    .testTag("batch-file-list"),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item { BatchHeader(guardedBack, helpEnabled) { onHelp("batch") } }
-                if (helpEnabled) item { FirstVisitGuideBanner("batch", onHelp) }
-                item { templateEditor() }
-                item { BatchFileHeader(model) }
-                items(model.files, key = { it.uri }) { file ->
-                    BatchFileRow(
-                        file, visibleTemplate, model.saveDateMode, model.currentExportStage,
-                        canModifyQueue, model::removeVideo,
-                        onEditTimes = if (canEditTimes) ({ editingUri = it }) else null
-                    )
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)
+                        .testTag("batch-file-list"),
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item { BatchHeader(guardedBack, helpEnabled) { onHelp("batch") } }
+                    if (helpEnabled) item { FirstVisitGuideBanner("batch", onHelp) }
+                    item { templateEditor() }
+                    if (model.isRecovering || model.runState != BatchRunState.SETUP) {
+                        item { BatchProgress(model) }
+                    }
+                    if (singleScroll) {
+                        item {
+                            BatchActions(model, preview, requestExport, inspecting) {
+                                showStopConfirmation = true
+                            }
+                        }
+                    }
+                    if (model.files.isNotEmpty()) {
+                        item { BatchFileHeader(model, preview) }
+                        items(model.files, key = { it.uri }) { file ->
+                            BatchFileRow(
+                                file, visibleTemplate, model.saveDateMode, model.currentExportStage,
+                                canModifyQueue, model::removeVideo,
+                                onEditTimes = if (canEditTimes) ({ editingUri = it }) else null
+                            )
+                        }
+                    }
                 }
-                item { BatchProgress(model) }
-            }
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = actionsMaxHeight)
-                    .verticalScroll(rememberScrollState()).padding(12.dp),
-            ) {
-                BatchActions(model, requestExport, inspecting) { showStopConfirmation = true }
-            }
+                if (!singleScroll) {
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = actionsMaxHeight)
+                            .verticalScroll(rememberScrollState()).padding(12.dp),
+                    ) {
+                        BatchActions(model, preview, requestExport, inspecting) { showStopConfirmation = true }
+                    }
+                }
             }
         }
     }
@@ -419,16 +422,78 @@ private fun BatchHeader(onBack: () -> Unit, helpEnabled: Boolean, onHelp: () -> 
             Icon(CutIcons.Back, contentDescription = "뒤로가기",
                 tint = palette.accent)
         }
-        Column(Modifier.weight(1f)) {
-            Text("일괄 편집", fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                color = palette.primaryText)
-            Text("여러 영상을 같은 설정으로 정리하세요.",
-                color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
-        }
+        Text("일괄 편집", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+            color = palette.primaryText)
         IconButton(onClick = onHelp, enabled = helpEnabled,
             modifier = Modifier.size(48.dp).testTag("batch-help")) {
             Icon(CutIcons.Info, contentDescription = "일괄 편집 사용법",
                 tint = palette.primaryText)
+        }
+    }
+}
+
+@Composable
+private fun BatchVideoSelection(
+    files: List<BatchFile>,
+    importing: Boolean,
+    enabled: Boolean,
+    onSelectVideos: () -> Unit,
+    onShowFiles: () -> Unit,
+) {
+    val palette = LocalCutPalette.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("1. 영상 선택", color = palette.primaryText, style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f))
+        Text("${files.size}개", color = palette.secondaryText, style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("batch-selection-count")
+                .semantics { contentDescription = "선택한 영상 ${files.size}개" })
+    }
+    if (files.isNotEmpty()) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val samples = files.take(4)
+            samples.forEachIndexed { index, file ->
+                ClipThumbnail(
+                    uri = file.uri, timeMs = 0L,
+                    modifier = Modifier.weight(1f, fill = false).size(76.dp, 50.dp)
+                        .clip(CutSmallShape).testTag("batch-thumbnail-$index")
+                        .semantics { contentDescription = file.displayName },
+                )
+            }
+            val more = files.size - samples.size
+            if (more > 0) {
+                Text("+$more", color = palette.primaryText, style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.testTag("batch-thumbnail-overflow")
+                        .semantics { contentDescription = "외 ${more}개" })
+            }
+        }
+    }
+    val addContent: @Composable () -> Unit = {
+        Icon(CutIcons.Add, contentDescription = null)
+        Spacer(Modifier.width(6.dp))
+        Text(when {
+            importing -> "영상 불러오는 중"
+            files.isEmpty() -> "영상 선택"
+            else -> "영상 추가"
+        })
+    }
+    val addModifier = Modifier.heightIn(min = 52.dp).testTag("batch-add-videos")
+    if (files.isEmpty()) {
+        Button(onClick = onSelectVideos, enabled = enabled && !importing,
+            modifier = addModifier.fillMaxWidth(), shape = CutShape) { addContent() }
+    } else {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onSelectVideos, enabled = enabled && !importing,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = addModifier.weight(1f), shape = CutShape) { addContent() }
+            TextButton(onClick = onShowFiles,
+                modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("batch-open-list")) {
+                Text("전체 목록")
+                Icon(CutIcons.Forward, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -440,6 +505,7 @@ private fun TemplateEditor(
     onManageTemplates: () -> Unit,
     showPreciseInput: Boolean,
     onTogglePreciseInput: () -> Unit,
+    onShowFiles: () -> Unit,
 ) {
     val palette = LocalCutPalette.current
     val disabled = model.isRunning || model.isRecovering
@@ -450,36 +516,10 @@ private fun TemplateEditor(
             .border(1.dp, palette.border, CutPanelShape).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("1. 영상 선택", color = palette.primaryText,
-                style = MaterialTheme.typography.titleMedium)
-            val addModifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                .testTag("batch-add-videos")
-            val addContent: @Composable () -> Unit = {
-                Icon(CutIcons.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(if (model.isImporting) "영상 불러오는 중" else "영상 선택·추가")
-            }
-            if (model.files.isEmpty()) {
-                Button(onClick = onSelectVideos, enabled = !disabled && !model.isImporting,
-                    modifier = addModifier, shape = CutShape) { addContent() }
-            } else {
-                OutlinedButton(onClick = onSelectVideos, enabled = !disabled && !model.isImporting,
-                    modifier = addModifier, shape = CutShape) { addContent() }
-            }
-            Text("선택한 영상 ${model.files.size}개", color = palette.secondaryText,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag("batch-selection-count"))
-        }
+        BatchVideoSelection(model.files, model.isImporting, !disabled, onSelectVideos, onShowFiles)
         HorizontalDivider(color = palette.border)
+        Text("2. 자르기 설정", color = palette.primaryText, style = MaterialTheme.typography.titleMedium)
         PresetEditor(model, disabled, onManageTemplates)
-        Text(
-            "2. 자르기 설정",
-            color = palette.primaryText,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text("각 영상에 같은 편집 시간을 적용합니다.",
-            style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
         CutChoiceDropdown("편집 방식", model.draftMode, listOf(
             CutChoice(BatchClipMode.REMOVE_EDGES, "앞뒤 구간 자르기"),
             CutChoice(BatchClipMode.KEEP_FIRST, "처음 구간만 남기기"),
@@ -489,31 +529,33 @@ private fun TemplateEditor(
         val useLeading = model.draftMode.usesLeading
         val useTrailing = model.draftMode.usesTrailing
         val removing = model.draftMode == BatchClipMode.REMOVE_EDGES
-        Text("빠른 시간 설정", color = palette.primaryText,
-            fontWeight = FontWeight.Medium)
+        Text("빠른 시간 설정", color = palette.secondaryText, style = MaterialTheme.typography.labelMedium)
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             BatchTimeQuickControls.presets.forEach { seconds ->
-                val selected = BatchTimeQuickControls.selected(model.draftMode,
+                val active = BatchTimeQuickControls.selected(model.draftMode,
                     model.draftLeadingSeconds, model.draftTrailingSeconds, seconds)
                 val modifier = Modifier.heightIn(min = 48.dp)
                     .testTag("batch-time-preset-" + seconds)
+                    .semantics { selected = active }
                 val choosePreset = {
                     val updated = BatchTimeQuickControls.preset(model.draftMode,
                         model.draftLeadingSeconds, model.draftTrailingSeconds, seconds)
                     if (useLeading) model.draftLeadingSeconds = updated.leading
                     if (useTrailing) model.draftTrailingSeconds = updated.trailing
                 }
-                if (selected) {
+                if (active) {
                     Button(onClick = choosePreset, enabled = !disabled,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = modifier, shape = CutShape) {
                         Text(seconds.toString() + "초")
                     }
                 } else {
                     OutlinedButton(onClick = choosePreset, enabled = !disabled,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = modifier, shape = CutShape) {
                         Text(seconds.toString() + "초")
                     }
@@ -637,14 +679,10 @@ private fun PresetEditor(model: BatchViewModel, disabled: Boolean, onManageTempl
     Row(Modifier.fillMaxWidth().testTag("ui04b-template-summary"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("선택 템플릿", style = MaterialTheme.typography.bodySmall,
-                color = palette.secondaryText)
-            Text(selected?.name ?: "직접 설정",
-                style = MaterialTheme.typography.titleMedium, color = palette.primaryText,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        OutlinedButton(onClick = onManageTemplates, enabled = !disabled,
+        Text(selected?.name ?: "직접 설정", modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium, color = palette.primaryText,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        TextButton(onClick = onManageTemplates, enabled = !disabled,
             modifier = Modifier.heightIn(min = 48.dp).testTag("batch-template-manager"),
             shape = CutShape) { Text("템플릿 관리") }
     }
@@ -796,30 +834,50 @@ private fun BatchDurationField(
     val milliseconds = BatchTimeInput.parse(value)
     val minus = BatchTimeQuickControls.step(value, -1)
     val plus = BatchTimeQuickControls.step(value, 1)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, color = if (used) palette.primaryText else palette.secondaryText,
-                fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Text(if (!used) "미사용" else milliseconds?.let(BatchTimeInput::durationText) ?: "입력 확인",
-                color = if (error == null) palette.secondaryAccent else MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag(tag + "-summary"))
+    val duration: @Composable () -> Unit = {
+        Text(if (!used) "미사용" else milliseconds?.let(BatchTimeInput::durationText) ?: "입력 확인",
+            color = if (error == null) palette.secondaryAccent else MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag(tag + "-summary"))
+    }
+    val steps: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { minus?.let(onValueChange) },
+                enabled = enabled && minus != null,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .testTag(tag + "-step-minus")
+                    .semantics { contentDescription = title + ", 1초 감소" },
+                shape = CutShape) { Text("−1초") }
+            OutlinedButton(onClick = { plus?.let(onValueChange) },
+                enabled = enabled && plus != null,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .testTag(tag + "-step-plus")
+                    .semantics { contentDescription = title + ", 1초 증가" },
+                shape = CutShape) { Text("+1초") }
         }
-        if (used) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { minus?.let(onValueChange) },
-                    enabled = enabled && minus != null,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        .testTag(tag + "-step-minus")
-                        .semantics { contentDescription = title + ", 1초 감소" },
-                    shape = CutShape) { Text("−1초") }
-                OutlinedButton(onClick = { plus?.let(onValueChange) },
-                    enabled = enabled && plus != null,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        .testTag(tag + "-step-plus")
-                        .semantics { contentDescription = title + ", 1초 증가" },
-                    shape = CutShape) { Text("+1초") }
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (used && maxWidth / LocalDensity.current.fontScale >= 300.dp) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title, color = palette.primaryText, style = MaterialTheme.typography.titleSmall)
+                        duration()
+                    }
+                    steps(Modifier.width(144.dp))
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(title, color = if (used) palette.primaryText else palette.secondaryText,
+                            style = MaterialTheme.typography.titleSmall)
+                        duration()
+                    }
+                    if (used) steps(Modifier.fillMaxWidth())
+                }
             }
         }
         if (showPreciseInput) {
@@ -861,6 +919,7 @@ private fun BatchDurationField(
 @Composable
 private fun BatchActions(
     model: BatchViewModel,
+    preview: BatchPreviewCounts?,
     requestExport: (Boolean) -> Unit,
     inspecting: Boolean,
     onCancel: () -> Unit,
@@ -886,16 +945,15 @@ private fun BatchActions(
             BatchRunState.SETUP -> {
                 Text("3. 저장", color = palette.primaryText,
                     style = MaterialTheme.typography.titleMedium)
-                val preview = BatchPreviewEstimate.counts(
-                    model.files, model.previewTemplate(), model.saveDateMode,
-                )
                 val previewText = when {
                     model.files.isEmpty() -> "선택 영상 0개"
                     preview == null -> "선택 영상 ${model.files.size}개 · 편집 설정 확인 필요"
                     else -> "선택 ${model.files.size}개 · 예상 저장 ${preview.ready}개 · 제외 ${preview.unavailable}개"
                 }
-                Text(previewText, color = palette.secondaryText,
-                    style = MaterialTheme.typography.bodySmall,
+                Text(previewText,
+                    color = if (preview != null && preview.unavailable > 0) palette.warning
+                        else palette.primaryText,
+                    style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag("batch-save-summary"))
                 val disabledReason = when {
                     inspecting -> "저장할 영상을 확인 중입니다."
@@ -903,7 +961,7 @@ private fun BatchActions(
                     model.isRecovering -> "이전 작업 확인 후 저장할 수 있습니다."
                     model.hasUnresolvedRecovery -> "이전 작업을 다시 확인한 뒤 저장해 주세요."
                     model.files.isEmpty() -> "저장할 영상을 먼저 추가해 주세요."
-                    model.previewTemplate() == null -> model.draftError() ?: "자르기 설정을 확인해 주세요."
+                    preview == null -> model.draftError() ?: "자르기 설정을 확인해 주세요."
                     else -> null
                 }
                 Button(
@@ -913,7 +971,8 @@ private fun BatchActions(
                     shape = CutShape,
                 ) { Text(if (preview?.ready == 0 && preview.unavailable > 0) "제외 사유 확인" else "일괄 저장") }
                 disabledReason?.let { reason ->
-                    Text(reason, color = palette.secondaryText,
+                    Text(reason, color = if (model.files.isNotEmpty() && preview == null) palette.error
+                        else palette.secondaryText,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.testTag("batch-save-disabled-reason"))
                 }
@@ -962,9 +1021,8 @@ private fun BatchActions(
 }
 
 @Composable
-private fun BatchFileHeader(model: BatchViewModel) {
+private fun BatchFileHeader(model: BatchViewModel, preview: BatchPreviewCounts?) {
     val palette = LocalCutPalette.current
-    val preview = BatchPreviewEstimate.counts(model.files, model.previewTemplate(), model.saveDateMode)
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)
             .testTag("ui04b-batch-file-header"),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {

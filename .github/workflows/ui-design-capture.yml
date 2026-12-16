@@ -6,7 +6,7 @@ on:
       capture_scope:
         description: Focused screen group
         type: choice
-        options: [editor, home]
+        options: [editor, home, store]
         default: editor
   push:
     branches: [codex/ui-design-20261103]
@@ -116,7 +116,11 @@ jobs:
             sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -qq
             sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ffmpeg
           fi
+      - name: Prepare opt-in store scenes on the disposable runner
+        if: env.CAPTURE_SCOPE == 'store'
+        run: bash scripts/store-scenes/prepare.sh
       - name: Generate the real keyframe video fixture
+        if: env.CAPTURE_SCOPE != 'store'
         run: |
           mkdir -p app/src/androidTest/assets
           ffmpeg -hide_banner -loglevel error -y \
@@ -156,13 +160,15 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -no-metrics -partition-size 2048
           disable-animations: true
           # Preserve the test's failure while pulling any evidence before shutdown.
-          script: bash scripts/android-focused-ui-capture.sh
+          script: bash ${{ env.CAPTURE_SCOPE == 'store' && 'scripts/store-scenes/capture.sh' || 'scripts/android-focused-ui-capture.sh' }}
       - name: Upload focused design screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: quickcut-focused-design-api-36
-          path: quickcut-design-review/**/*.png
+          path: |
+            quickcut-design-review/**/*.png
+            quickcut-design-review/**/*.json
           if-no-files-found: error
       - name: Upload focused instrumentation XML
         if: always()

@@ -14,6 +14,7 @@ data class SavedProject(
     val thumbnailUri: String,
     val thumbnailTimeMs: Long,
     val storageVersion: String? = null,
+    val durationMs: Long? = null,
 )
 
 /** Preserve the index verbatim if its contents cannot be read safely. */
@@ -53,6 +54,7 @@ class ProjectStore(
                 thumbnailUri = row.getString("thumbnailUri"),
                 thumbnailTimeMs = row.optLong("thumbnailTimeMs", 0L),
                 storageVersion = version,
+                durationMs = row.optLong("durationMs", 0L).takeIf { it > 0 },
             )
         }
         require(items.map { it.id }.distinct().size == items.size) { "중복된 프로젝트 ID입니다." }
@@ -91,6 +93,7 @@ class ProjectStore(
             id = id, title = cleanTitle, modifiedAt = System.currentTimeMillis(),
             clipCount = snapshot.timeline.clips.size,
             thumbnailUri = first.uri, thumbnailTimeMs = first.startMs,
+            durationMs = snapshot.timeline.totalDurationMs,
             storageVersion = if (previous != null) UUID.randomUUID().toString() else null,
         )
         val stored = storeFor(item)
@@ -145,6 +148,7 @@ class ProjectStore(
                 put("clipCount", p.clipCount)
                 put("thumbnailUri", p.thumbnailUri)
                 put("thumbnailTimeMs", p.thumbnailTimeMs)
+                p.durationMs?.let { put("durationMs", it) }
                 if (p.storageVersion != null) put("storageVersion", p.storageVersion)
             })
         }

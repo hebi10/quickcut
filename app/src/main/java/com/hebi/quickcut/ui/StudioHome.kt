@@ -40,7 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -106,7 +106,7 @@ internal fun StudioStartScreen(
 ) {
     val palette = LocalCutPalette.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    val darkHome = selectedTab == 0 && palette == CutPalettes.Dark
+    val largeText = LocalDensity.current.fontScale >= 1.4f
     val contentScroll = rememberScrollState()
     LaunchedEffect(selectedTab) { contentScroll.scrollTo(0) }
 
@@ -114,8 +114,8 @@ internal fun StudioStartScreen(
         Column(
             modifier = Modifier.weight(1f).fillMaxWidth()
                 .verticalScroll(contentScroll)
-                .padding(horizontal = CutSpacing.lg, vertical = CutSpacing.xl),
-            verticalArrangement = Arrangement.spacedBy(CutSpacing.xl),
+                .padding(horizontal = CutSpacing.lg, vertical = CutSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(if (selectedTab == 0) CutSpacing.md else CutSpacing.xl),
         ) {
             val guideId = when (selectedTab) {
                 1 -> "projects"
@@ -123,17 +123,22 @@ internal fun StudioStartScreen(
                 3 -> "settings"
                 else -> "home"
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically) {
-                if (darkHome) StudioBrand(Modifier.weight(1f), palette, "POCKET CUT STUDIO")
-                TextButton(onClick = { onHelp(guideId) },
-                    modifier = Modifier.heightIn(min = CutSizes.touchTarget)
-                        .testTag("screen-help-$guideId")) { Text("사용법") }
+            val guide = QuickCutGuides.find(guideId)
+            val showHelp = guide == null || QuickCutGuideState.isSeen(guide)
+            if (selectedTab == 0 || showHelp) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (selectedTab == 0) StudioBrand(Modifier.weight(1f), palette)
+                    if (showHelp) {
+                        TextButton(onClick = { onHelp(guideId) },
+                            modifier = Modifier.heightIn(min = CutSizes.touchTarget)
+                                .testTag("screen-help-$guideId")) { Text("사용법") }
+                    }
+                }
             }
-            FirstVisitGuideBanner(guideId, onHelp)
+            if (!showHelp && selectedTab != 0) FirstVisitGuideBanner(guideId, onHelp)
             when (selectedTab) {
                 0 -> {
-                    if (darkHome) StudioHomeIntro(palette) else StudioBrand()
                     Button(
                         onClick = onQuick,
                         shape = CutShape,
@@ -162,19 +167,31 @@ internal fun StudioStartScreen(
                             )
                         }
                     }
-                    if (darkHome) {
-                        Column(verticalArrangement = Arrangement.spacedBy(CutSpacing.md)) {
-                            StudioModeCard(
-                                "일괄 편집 · 여러 영상", "같은 설정으로 여러 영상을 한 번에",
-                                CutIcons.Batch, palette = palette, onClick = onBatch,
-                            )
-                            StudioModeCard(
-                                "상세 편집", "분할 · 연결 · 순서 변경",
-                                CutIcons.Detailed, palette = palette, onClick = onSelect,
-                            )
+                    if (canRestore) {
+                        OutlinedButton(
+                            onClick = onRestore,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
+                            shape = CutShape,
+                        ) {
+                            Icon(CutIcons.Restore, contentDescription = null)
+                            Spacer(Modifier.width(CutSpacing.sm))
+                            Column {
+                                Text("이전 편집 이어서 진행")
+                                Text("자동으로 보관된 작업", style = MaterialTheme.typography.bodySmall,
+                                    color = palette.secondaryText)
+                            }
                         }
                     }
-                    if (LocalDensity.current.fontScale >= 1.6f) {
+                    if (largeText) {
+                        HomeShortcut("일괄 편집 · 여러 영상", Modifier.fillMaxWidth(), onBatch)
+                        HomeShortcut("상세 편집", Modifier.fillMaxWidth(), onSelect)
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CutSpacing.sm)) {
+                            HomeShortcut("일괄 편집 · 여러 영상", Modifier.weight(1.4f), onBatch)
+                            HomeShortcut("상세 편집", Modifier.weight(1f), onSelect)
+                        }
+                    }
+                    if (largeText) {
                         Column {
                             Text(
                                 "최근 프로젝트",
@@ -216,27 +233,10 @@ internal fun StudioStartScreen(
                         )
                     } else {
                         projects.take(3).forEach { project ->
-                            ProjectCard(project, onOpenProject, onDeleteProject)
+                            ProjectCard(project, onOpenProject, onDeleteProject, recent = true)
                         }
                     }
-                    if (canRestore) {
-                        Text(
-                            "‘이전 편집 이어서 진행’은 자동 복원한 최근 편집입니다. " +
-                                "직접 보관한 프로젝트는 위의 프로젝트 목록에서 열 수 있습니다.",
-                            color = palette.secondaryText,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedButton(
-                            onClick = onRestore,
-                            modifier = Modifier.fillMaxWidth()
-                                .heightIn(min = CutSizes.primaryButton),
-                            shape = CutShape,
-                        ) {
-                            Icon(CutIcons.Restore, contentDescription = null)
-                            Spacer(Modifier.width(CutSpacing.sm))
-                            Text("이전 편집 이어서 진행")
-                        }
-                    }
+                    if (!showHelp) FirstVisitGuideBanner(guideId, onHelp)
                     OutlinedButton(
                         onClick = { selectedTab = 2 },
                         modifier = Modifier.fillMaxWidth()
@@ -381,21 +381,13 @@ internal fun StudioStartScreen(
 }
 
 @Composable
-private fun StudioHomeIntro(palette: CutPalette) {
-    Column(
-        Modifier.fillMaxWidth()
-            .background(Brush.horizontalGradient(listOf(palette.panel, palette.surface)), CutPanelShape)
-            .border(1.dp, palette.border, CutPanelShape)
-            .padding(CutSpacing.lg),
-        verticalArrangement = Arrangement.spacedBy(CutSpacing.sm),
-    ) {
-        Text("나만의 작은 편집실", color = palette.secondaryAccent,
-            style = MaterialTheme.typography.labelMedium)
-        Text("좋은 장면만,\n가볍게 남기세요.", color = palette.primaryText,
-            style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Text("필요한 구간만 빠르게 잘라 저장하세요.", color = palette.secondaryText,
-            style = MaterialTheme.typography.bodyMedium)
-    }
+private fun HomeShortcut(title: String, modifier: Modifier, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = CutSizes.touchTarget),
+        shape = CutShape,
+        contentPadding = PaddingValues(horizontal = CutSpacing.sm, vertical = CutSpacing.sm),
+    ) { Text(title) }
 }
 
 @Composable

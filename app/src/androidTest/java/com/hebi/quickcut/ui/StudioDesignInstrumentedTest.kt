@@ -65,6 +65,10 @@ class StudioDesignInstrumentedTest {
         composeRule.onNodeWithText("마지막 사용 설정").assertExists()
         composeRule.onNodeWithText("설정 변경")
             .performScrollTo().assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithText("새 버전 자동 확인")
+            .performScrollTo().assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithText("Google Play에서 업데이트 확인")
+            .performScrollTo().assertIsDisplayed().assertIsEnabled()
     }
 
     @Test fun expandedFoldCanOpenEveryEditorMode() {

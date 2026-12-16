@@ -14,6 +14,10 @@ on:
       - "app/src/main/java/com/hebi/quickcut/editor/EditorViewModel.kt"
       - "app/src/main/java/com/hebi/quickcut/ui/ProjectGallery.kt"
       - "app/src/main/java/com/hebi/quickcut/ui/QuickCutApp.kt"
+      - "app/src/main/java/com/hebi/quickcut/ui/StudioHome.kt"
+      - "app/src/main/java/com/hebi/quickcut/ui/UpdateNotice.kt"
+      - "app/src/main/java/com/hebi/quickcut/update/**"
+      - "app/src/androidTest/java/com/hebi/quickcut/ui/StudioDesignInstrumentedTest.kt"
       - "app/src/androidTest/java/com/hebi/quickcut/editor/ProjectStoreInstrumentedTest.kt"
       - "app/src/androidTest/java/com/hebi/quickcut/ui/Stage13ReferenceScreensInstrumentedTest.kt"
 
@@ -97,7 +101,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Test project records and confirmation UI on API 35
+      - name: Test project recovery, home update notice and settings on API 35
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -112,7 +116,7 @@ jobs:
           disable-animations: true
           script: >-
             gradle --no-daemon :app:connectedDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.editor.ProjectStoreInstrumentedTest,com.hebi.quickcut.ui.Stage13ReferenceScreensInstrumentedTest,com.hebi.quickcut.editor.SingleExportRecoveryInstrumentedTest,com.hebi.quickcut.media.PendingCleanupInstrumentedTest
+            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.editor.ProjectStoreInstrumentedTest,com.hebi.quickcut.ui.Stage13ReferenceScreensInstrumentedTest,com.hebi.quickcut.editor.SingleExportRecoveryInstrumentedTest,com.hebi.quickcut.media.PendingCleanupInstrumentedTest,com.hebi.quickcut.ui.StudioDesignInstrumentedTest,com.hebi.quickcut.ui.PrivacyPolicyInstrumentedTest
       - name: Preserve scoped instrumentation XML
         if: always()
         uses: actions/upload-artifact@v4

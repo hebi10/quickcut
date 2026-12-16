@@ -132,6 +132,7 @@ class Stage15ExportQualityScreensInstrumentedTest {
         // layout check, not a claim that the fixture was exported by the app.
         compose.runOnIdle { showCompleted = true }
         compose.onNodeWithText("저장 완료").assertIsDisplayed()
+        compose.onNodeWithTag("ui05b-completed-actions").assertExists()
         capture("ui05b_export_completed.png")
         Ui07aVisualEvidence.capture("ui07a_light_completed.png")
         compose.runOnIdle { theme = QuickCutThemeMode.DARK }

@@ -4,6 +4,11 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -104,9 +109,11 @@ class Stage14ExtractionScreensInstrumentedTest {
     }
 
     @Test fun tabletAndLargeFontStillShowSegmentControls() {
+        lateinit var focus: FocusManager
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(860.dp, 640.dp))) {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(1.6f)) {
+                    focus = LocalFocusManager.current
                     QuickCutTheme {
                         Ui07aAppSafeSurface {
                             ExtractionScreen(model, onSelectVideo = {}, onBack = {})
@@ -124,11 +131,27 @@ class Stage14ExtractionScreensInstrumentedTest {
 
         val end = compose.onAllNodes(hasSetTextAction())[1]
         val save = compose.onNodeWithText("개별 저장 · 1개")
-        end.performTextReplacement("0.05")
+        end.performScrollTo().assertIsDisplayed().performTextReplacement("0.05")
         compose.onNodeWithText("구간 적용").assertIsNotEnabled()
         save.assertIsNotEnabled()
         end.performTextReplacement("0.5")
         save.assertIsNotEnabled()
+        // Validation changes the height of the form. Let the IME release the
+        // viewport before scrolling from the end field back to the apply button.
+        compose.runOnIdle {
+            focus.clearFocus(force = true)
+            val window = compose.activity.window
+            WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
+        }
+        compose.waitUntil(10_000L) {
+            var hidden = false
+            compose.runOnUiThread {
+                hidden = ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == false
+            }
+            hidden
+        }
+        compose.waitForIdle()
         // ForcedSize scales the tablet into a phone window. Invoke the displayed button's
         // click action, then distinguish a rejected write from an incorrect save-button state.
         compose.onNodeWithText("구간 적용").performScrollTo().assertIsDisplayed().assertIsEnabled()

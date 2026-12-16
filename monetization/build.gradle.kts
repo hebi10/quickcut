@@ -8,9 +8,15 @@ android {
     compileSdk = 36
     defaultConfig {
         minSdk = 29
+        // A Play license tester, an authorized host and a separate reviewed build are needed
+        // before the device may open Play checkout. No property or secret can opt this PR in.
+        buildConfigField("boolean", "PLAY_CHECKOUT_ENABLED", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

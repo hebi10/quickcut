@@ -37,11 +37,12 @@ internal fun rates(entries: List<Rate>): Map<Plan, Rate> = buildMap {
 internal suspend fun resolve(
     evidence: List<Evidence>?,
     nowMs: Long,
+    incomplete: Boolean = false,
     verify: suspend (Evidence) -> Access,
 ): Access {
     if (evidence == null) return Access.Unknown
     val ours = evidence.filter { it.product == PRODUCT || it.product == PERMANENT }
-    var unresolved = false
+    var unresolved = incomplete
     var lifetime = false
     var latest: Access.Verified? = null
     for (receipt in ours.filterNot { it.pending }.distinctBy { it.token }) {
@@ -55,7 +56,7 @@ internal suspend fun resolve(
             result != Access.Free -> unresolved = true
         }
     }
-    if (lifetime) return Access.Lifetime(latest != null || ours.any { it.product == PRODUCT && it.pending })
+    if (lifetime) return Access.Lifetime(latest != null || unresolved || ours.any { it.product == PRODUCT && it.pending })
     return latest ?: when {
         unresolved -> Access.Unknown
         ours.any { it.pending } -> Access.Pending
@@ -66,5 +67,8 @@ internal suspend fun resolve(
 internal fun Access.canStart(plan: Plan, catalog: Map<Plan, Rate>, busy: Boolean): Boolean =
     this == Access.Free && plan in catalog && !busy
 
+internal fun Access.canInitializeAds(home: Boolean, consent: Boolean): Boolean =
+    this == Access.Free && home && consent
+
 internal fun Access.allowBanner(home: Boolean, consent: Boolean, initialized: Boolean): Boolean =
-    this == Access.Free && home && consent && initialized
+    canInitializeAds(home, consent) && initialized

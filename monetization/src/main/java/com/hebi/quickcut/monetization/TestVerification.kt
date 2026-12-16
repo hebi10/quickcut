@@ -1,6 +1,6 @@
 package com.hebi.quickcut.monetization
 
-import android.net.Uri
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONException
@@ -21,7 +21,7 @@ class TestVerification(
     private val url = URL(endpoint)
 
     init {
-        val uri = Uri.parse(endpoint)
+        val uri = endpoint.toUri()
         require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null)
         require(uri.query == null && uri.fragment == null)
         require(account.matches(Regex("[a-f0-9]{64}")))

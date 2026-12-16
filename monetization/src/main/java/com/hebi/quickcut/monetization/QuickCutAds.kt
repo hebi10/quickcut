@@ -47,6 +47,9 @@ internal class Privacy(private val activity: Activity) {
         private set
     private var started = false
     private var disposed = false
+    private var homeActive = false
+    private var loading = false
+    private var updated = false
     private val alive get() = !disposed && !activity.isDestroyed && !activity.isFinishing
 
     private fun complete(success: Boolean) {
@@ -58,26 +61,54 @@ internal class Privacy(private val activity: Activity) {
             ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
     }
 
+    // Refresh on launch even when the first visible tab is Settings. Do not present
+    // a delayed automatic form over the editor, system picker or payment dialog.
     fun request() {
         if (!alive || started || presenting) return
         started = true
-        presenting = true
+        allowed = false
         info.requestConsentInfoUpdate(activity, ConsentRequestParameters.Builder().build(), {
             if (alive) {
-                UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) { complete(it == null) }
+                updated = true
+                complete(true)
+                offerForm()
             }
         }, { complete(false) })
     }
 
-    fun change() {
-        if (!alive || presenting) return
-        if (!required) {
-            if (failed) {
-                started = false
-                request()
+    fun homeVisibility(active: Boolean) {
+        homeActive = active
+        if (active) offerForm()
+    }
+
+    private fun offerForm() {
+        if (!alive || !homeActive || !updated || loading || presenting || failed ||
+            info.consentStatus != ConsentInformation.ConsentStatus.REQUIRED) return
+        allowed = false
+        loading = true
+        UserMessagingPlatform.loadConsentForm(activity, { form ->
+            loading = false
+            if (alive && homeActive && !presenting &&
+                info.consentStatus == ConsentInformation.ConsentStatus.REQUIRED) {
+                presenting = true
+                form.show(activity) { complete(it == null) }
             }
+        }, {
+            loading = false
+            complete(false)
+        })
+    }
+
+    fun change() {
+        if (!alive || presenting || loading) return
+        if (failed) {
+            started = false
+            updated = false
+            failed = false
+            request()
             return
         }
+        if (!required) return
         allowed = false
         presenting = true
         UserMessagingPlatform.showPrivacyOptionsForm(activity) { complete(it == null) }
@@ -94,7 +125,7 @@ internal fun HomeBanner(access: Access, home: Boolean, consent: Boolean) {
     val context = LocalContext.current
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val visible = home && lifecycle == Lifecycle.State.RESUMED
-    if (!access.allowBanner(visible, consent, initialized = true)) return
+    if (!access.canInitializeAds(visible, consent)) return
     var initialized by remember(context) { mutableStateOf(false) }
     LaunchedEffect(context) {
         MobileAds.initialize(context.applicationContext) { initialized = true }

@@ -50,11 +50,18 @@ internal class PlaySubscriptions(
     private var lookup: Job? = null
     private var timeout: Job? = null
     private var renewal: Job? = null
+    private var checkoutTimeout: Job? = null
     private var foreground = false
 
     fun resumed() {
         foreground = true
-        if (!state.busy) refresh()
+        // Play can return without delivering a callback. Re-query both inventories before
+        // unlocking checkout, even after a rotation or a lost Play result.
+        if (state.busy) {
+            checkoutTimeout?.cancel()
+            state = StoreState()
+        }
+        refresh()
     }
 
     fun paused() {
@@ -115,6 +122,7 @@ internal class PlaySubscriptions(
         lookup?.cancel()
         timeout?.cancel()
         renewal?.cancel()
+        checkoutTimeout?.cancel()
         state = StoreState(Access.Unknown)
     }
 
@@ -127,33 +135,37 @@ internal class PlaySubscriptions(
         client.queryPurchasesAsync(subs) { subResult, subscriptions ->
             scope.launch {
                 if (stamp != generation) return@launch
-                if (subResult.responseCode != BillingResponseCode.OK) {
-                    unknown()
-                    return@launch
-                }
+                val subsOk = subResult.responseCode == BillingResponseCode.OK
                 client.queryPurchasesAsync(items) { itemResult, purchases ->
                     scope.launch inventory@{
                         if (stamp != generation) return@inventory
-                        if (itemResult.responseCode != BillingResponseCode.OK) unknown()
-                        else evaluate(stamp, (updated + subscriptions + purchases).distinctBy { it.purchaseToken })
+                        val itemsOk = itemResult.responseCode == BillingResponseCode.OK
+                        val latest = buildList {
+                            if (subsOk) addAll(subscriptions)
+                            if (itemsOk) addAll(purchases)
+                            addAll(updated)
+                        }.distinctBy { it.purchaseToken }
+                        evaluate(stamp, latest, !subsOk || !itemsOk)
                     }
                 }
             }
         }
     }
 
-    private fun evaluate(stamp: Long, purchases: List<Purchase>) {
-        val relevant = purchases.filter { PRODUCT in it.products || PERMANENT in it.products }
-        if (relevant.any { it.products.size != 1 || it.isSuspended || it.purchaseState !in
-                setOf(Purchase.PurchaseState.PURCHASED, Purchase.PurchaseState.PENDING) }) {
-            unknown()
-            return
-        }
-        val tokens = relevant.map {
-            Evidence(it.products.single(), it.purchaseToken, it.purchaseState == Purchase.PurchaseState.PENDING)
+    private fun evaluate(stamp: Long, purchases: List<Purchase>, incomplete: Boolean) {
+        var uncertain = incomplete
+        val tokens = purchases.mapNotNull { purchase ->
+            if (PRODUCT !in purchase.products && PERMANENT !in purchase.products) return@mapNotNull null
+            if (purchase.products.size != 1 || purchase.isSuspended || purchase.purchaseState !in
+                setOf(Purchase.PurchaseState.PURCHASED, Purchase.PurchaseState.PENDING)) {
+                uncertain = true
+                return@mapNotNull null
+            }
+            Evidence(purchase.products.single(), purchase.purchaseToken,
+                purchase.purchaseState == Purchase.PurchaseState.PENDING)
         }
         lookup = scope.launch {
-            val result = resolve(tokens, System.currentTimeMillis(), verification::check)
+            val result = resolve(tokens, System.currentTimeMillis(), uncertain, verification::check)
             if (stamp != generation) return@launch
             timeout?.cancel()
             if (result is Access.Verified && result.expiresMs <= System.currentTimeMillis()) {
@@ -215,6 +227,10 @@ internal class PlaySubscriptions(
         val details = products[if (plan == Plan.LIFETIME) PERMANENT else PRODUCT] ?: return
         if (!foreground || activity.isFinishing || activity.isDestroyed ||
             !state.access.canStart(plan, state.prices, state.busy)) return
+        if (!BuildConfig.PLAY_CHECKOUT_ENABLED) {
+            state = state.copy(notice = "검증 화면에서는 결제가 진행되지 않습니다.")
+            return
+        }
         if (!client.isReady) {
             unknown()
             return
@@ -224,11 +240,17 @@ internal class PlaySubscriptions(
         val flow = BillingFlowParams.newBuilder().setProductDetailsParamsList(listOf(selected))
             .setObfuscatedAccountId(verification.account).build()
         state = state.copy(busy = true, notice = null)
+        checkoutTimeout?.cancel()
+        checkoutTimeout = scope.launch {
+            delay(90_000)
+            if (state.busy) unknown()
+        }
         val result = client.launchBillingFlow(activity, flow)
         if (result.responseCode != BillingResponseCode.OK) updated(result, null)
     }
 
     private fun updated(result: BillingResult, purchases: List<Purchase>?) {
+        checkoutTimeout?.cancel()
         val openedHere = state.busy
         state = state.copy(busy = false)
         when (result.responseCode) {

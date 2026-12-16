@@ -5,6 +5,7 @@ from http.client import HTTPSConnection, HTTPException
 import json
 import re
 import sqlite3
+import time
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -58,37 +59,69 @@ def _valid_token(token):
         not any(c.isspace() for c in token) and token not in {".", ".."})
 
 
-def _record(db, account, key, previous, expiry):
-    # A unique token cannot move between accounts. Persist the grant and retire its
-    # predecessor before acknowledgement. Only a fresh Publisher lookup may restore.
+def _record(db, account, key, previous, expiry, product=PRODUCT, retire=False):
+    # Tokens never change owners or product families. This test database contains
+    # digests, not bearer credentials. A revoked non-consumable cannot be re-granted.
     with db:
         db.execute("""CREATE TABLE IF NOT EXISTS purchases (
-            digest TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL,
-            retired INTEGER NOT NULL DEFAULT 0)""")
-        db.execute("INSERT OR IGNORE INTO purchases(digest, owner, expires) VALUES(?, ?, 0)",
-                   (key, account))
-        owner, retired = db.execute("SELECT owner, retired FROM purchases WHERE digest=?",
-                                    (key,)).fetchone()
-        if owner != account or retired:
+            digest TEXT PRIMARY KEY, owner TEXT NOT NULL, product TEXT NOT NULL,
+            expires INTEGER NOT NULL DEFAULT 0, retired INTEGER NOT NULL DEFAULT 0,
+            acknowledged INTEGER NOT NULL DEFAULT 0, claiming_until INTEGER NOT NULL DEFAULT 0)""")
+        create = "INSERT OR IGNORE INTO purchases(digest, owner, product) VALUES(?, ?, ?)"
+        db.execute(create, (key, account, product))
+        row = db.execute("SELECT owner, product, retired FROM purchases WHERE digest=?",
+                         (key,)).fetchone()
+        if row[0] != account or row[1] != product:
             return False
+        if row[2]:
+            return retire
         if previous:
             old_key = _hash(previous)
             if old_key == key:
                 return False
-            db.execute("INSERT OR IGNORE INTO purchases(digest, owner, expires) VALUES(?, ?, 0)",
-                       (old_key, account))
-            if db.execute("UPDATE purchases SET retired=1, expires=0 WHERE digest=? AND owner=?",
-                          (old_key, account)).rowcount != 1:
+            db.execute(create, (old_key, account, product))
+            if db.execute("""UPDATE purchases SET retired=1, expires=0
+                              WHERE digest=? AND owner=? AND product=?""",
+                          (old_key, account, product)).rowcount != 1:
                 raise ValueError("Invalid replacement")
-        db.execute("UPDATE purchases SET expires=? WHERE digest=?", (expiry, key))
+        db.execute("UPDATE purchases SET expires=?, retired=? WHERE digest=?", (expiry, int(retire), key))
         return True
 
 
-def verify(play, database, account, token, now):
+def _confirm(db, key, ack, send, token, recovered):
+    if ack == "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED":
+        with db:
+            db.execute("UPDATE purchases SET acknowledged=1, claiming_until=0 WHERE digest=?", (key,))
+        return True
+    if recovered:
+        return False
+    # Claim the POST once per digest across workers. A crashed worker's claim expires.
+    now = int(time.time())
+    with db:
+        acquired = db.execute("""UPDATE purchases SET claiming_until=? WHERE digest=?
+                                 AND retired=0 AND expires<>0 AND acknowledged=0 AND claiming_until<=?""",
+                              (now + 45, key, now)).rowcount
+        if not acquired:
+            return bool(db.execute("""SELECT 1 FROM purchases WHERE digest=? AND acknowledged=1
+                                      AND retired=0 AND expires<>0""", (key,)).fetchone())
+    try:
+        send(token)
+    except (OSError, HTTPException):
+        with db:
+            db.execute("UPDATE purchases SET claiming_until=0 WHERE digest=?", (key,))
+        raise
+    with db:
+        return db.execute("""UPDATE purchases SET acknowledged=1, claiming_until=0
+                             WHERE digest=? AND retired=0 AND expires<>0""", (key,)).rowcount == 1
+
+
+def verify(play, database, account, token, now, *, seen=(), recovered=False):
     """account is the opaque ID from the authenticated server session, never the request body."""
     if not isinstance(account, str) or not re.fullmatch("[0-9a-f]{64}", account) or not _valid_token(token):
         return RETRY
     try:
+        if token in seen or len(seen) >= 4:
+            return RETRY
         item = play.get(token)
         if not isinstance(item.get("testPurchase"), dict):
             return RETRY
@@ -99,6 +132,9 @@ def verify(play, database, account, token, now):
         if line["productId"] != PRODUCT or plan not in ("monthly", "yearly"):
             return RETRY
         state = item["subscriptionState"]
+        if state == "SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED" and item.get("linkedPurchaseToken"):
+            return verify(play, database, account, item["linkedPurchaseToken"], now,
+                          seen=seen + (token,), recovered=recovered)
         active = state in ("SUBSCRIPTION_STATE_ACTIVE", "SUBSCRIPTION_STATE_IN_GRACE_PERIOD",
                            "SUBSCRIPTION_STATE_CANCELED")
         if not active and state not in ("SUBSCRIPTION_STATE_EXPIRED",
@@ -122,8 +158,11 @@ def verify(play, database, account, token, now):
         ends = int(expiry.timestamp() * 1000)
         if not _record(database, account, key, previous, ends):
             return RETRY
-        if ack == "ACKNOWLEDGEMENT_STATE_PENDING":
-            play.acknowledge(token)
+        try:
+            if not _confirm(database, key, ack, play.acknowledge, token, recovered):
+                return RETRY
+        except (OSError, HTTPException):
+            return verify(play, database, account, token, now, seen=seen, recovered=True)
         return {"status": "verified", "plan": plan, "expiresMs": ends,
                 "renewing": renewing and state != "SUBSCRIPTION_STATE_CANCELED"}
     except (ValueError, OverflowError, KeyError, TypeError, AttributeError,
@@ -131,13 +170,13 @@ def verify(play, database, account, token, now):
         return RETRY
 
 
-def verify_lifetime(play, database, account, token):
+def verify_lifetime(play, database, account, token, *, recovered=False):
     """The single purchase is non-consumable. Never call consume, even for a test account."""
     if not isinstance(account, str) or not re.fullmatch("[0-9a-f]{64}", account) or not _valid_token(token):
         return RETRY
     try:
         item = play.get_product(token)
-        if not isinstance(item.get("testPurchaseContext"), dict):
+        if item["testPurchaseContext"].get("fopType") != "TEST":
             return RETRY
         if item.get("obfuscatedExternalAccountId") != account:
             return RETRY
@@ -147,25 +186,29 @@ def verify_lifetime(play, database, account, token):
         state = item["purchaseStateContext"]["purchaseState"]
         key = _hash(token)
         if state == "CANCELLED":
-            return FREE if _record(database, account, key, None, 0) else RETRY
+            return FREE if _record(database, account, key, None, 0, PERMANENT, retire=True) else RETRY
         details = line["productOfferDetails"]
         if (state != "PURCHASED" or details["purchaseOptionId"] != "lifetime"
+                or details.get("preorderOfferDetails") is not None
                 or details.get("rentOfferDetails") is not None or details.get("offerId")
                 or details["consumptionState"] != "CONSUMPTION_STATE_YET_TO_BE_CONSUMED"
                 or type(details["quantity"]) is not int or details["quantity"] != 1
                 or type(details["refundableQuantity"]) is not int):
             return RETRY
         if details["refundableQuantity"] == 0:
-            return FREE if _record(database, account, key, None, 0) else RETRY
+            return FREE if _record(database, account, key, None, 0, PERMANENT, retire=True) else RETRY
         ack = item["acknowledgementState"]
         if details["refundableQuantity"] != 1 or ack not in (
                 "ACKNOWLEDGEMENT_STATE_PENDING", "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED"):
             return RETRY
         # Dedicated sentinel for a verified non-expiring grant. Recheck every restoration.
-        if not _record(database, account, key, None, -1):
+        if not _record(database, account, key, None, -1, PERMANENT):
             return RETRY
-        if ack == "ACKNOWLEDGEMENT_STATE_PENDING":
-            play.acknowledge_product(token)
+        try:
+            if not _confirm(database, key, ack, play.acknowledge_product, token, recovered):
+                return RETRY
+        except (OSError, HTTPException):
+            return verify_lifetime(play, database, account, token, recovered=True)
         return {"status": "lifetime"}
     except (ValueError, KeyError, TypeError, AttributeError, OSError, HTTPException, sqlite3.Error):
         return RETRY

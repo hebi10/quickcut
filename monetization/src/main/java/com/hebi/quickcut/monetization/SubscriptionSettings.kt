@@ -3,7 +3,7 @@ package com.hebi.quickcut.monetization
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,7 +16,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +50,7 @@ fun rememberQuickCutTestSession(activity: Activity, verification: TestVerificati
     }
     LifecycleResumeEffect(session) {
         session.billing.resumed()
+        session.privacy.request()
         onPauseOrDispose { session.billing.paused() }
     }
     return session
@@ -61,7 +61,10 @@ fun rememberQuickCutTestSession(activity: Activity, verification: TestVerificati
 fun QuickCutTestSession.HomeFooter(homeVisible: Boolean) {
     val state = billing.state
     val eligible = homeVisible && state.access == Access.Free && !state.busy
-    LaunchedEffect(eligible) { if (eligible) privacy.request() }
+    LifecycleResumeEffect(privacy, eligible) {
+        privacy.homeVisibility(eligible)
+        onPauseOrDispose { privacy.homeVisibility(false) }
+    }
     HomeBanner(state.access, eligible, privacy.allowed)
 }
 
@@ -78,7 +81,7 @@ fun QuickCutTestSession.AdFreeSettings() {
         onRestore = billing::refresh,
         onPrivacy = privacy::change,
         onManage = {
-            val url = Uri.parse("https://play.google.com/store/account/subscriptions")
+            val url = "https://play.google.com/store/account/subscriptions".toUri()
                 .buildUpon().appendQueryParameter("sku", PRODUCT)
                 .appendQueryParameter("package", "com.hebi.quickcut").build()
             try {
@@ -119,11 +122,11 @@ internal fun SubscriptionPanel(
             val end = if (access.renewing) "다음 갱신일" else "이용 종료일"
             "$period 구독으로 홈 광고를 숨겼습니다. $end $date"
         }
-        access == Access.Checking -> "구독을 확인하고 있습니다."
-        access == Access.Unknown -> "구독을 확인할 수 없습니다. Play 계정과 연결 상태를 확인해 주세요."
+        access == Access.Checking -> "구매 내역을 확인하고 있습니다."
+        access == Access.Unknown -> "구매 내역을 확인할 수 없습니다. Play 계정과 연결 상태를 확인해 주세요."
         access == Access.Pending -> "결제 대기 중입니다. 승인되면 홈 광고가 사라집니다."
         state.prices.isEmpty() -> "현재 이용할 수 있는 요금제가 없습니다."
-        else -> "구독 기간에는 홈 하단 광고가 표시되지 않습니다. 편집 도구는 무료로 이용할 수 있습니다."
+        else -> "홈 하단의 광고를 숨깁니다. 편집 도구는 계속 무료로 이용할 수 있습니다."
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("광고 제거", style = MaterialTheme.typography.titleMedium,
@@ -131,6 +134,10 @@ internal fun SubscriptionPanel(
         Text(status, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (access == Access.Free && state.prices.isNotEmpty() && !state.busy) {
+            if (!BuildConfig.PLAY_CHECKOUT_ENABLED) {
+                Text("테스트 화면입니다. 요금을 선택해도 결제되지 않습니다.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             if (state.prices.keys.any { it != Plan.LIFETIME }) {
                 Text("월간·연간 구독은 취소할 때까지 자동 갱신됩니다. Google Play에서 언제든 취소할 수 있습니다.",
                     style = MaterialTheme.typography.bodySmall)

@@ -49,9 +49,11 @@ class SubscriptionPanelTest {
         screen.value = state
         rule.setContent {
             val scheme = if (large) darkColorScheme(
-                primary = Color(0xFFF1F1F1), surface = Color(0xFF1C1C1C), onSurface = Color(0xFFF4F4F4),
+                primary = Color(0xFFF1F1F1), onPrimary = Color(0xFF121212),
+                outline = Color(0xFF666666), onSurfaceVariant = Color(0xFFF4F4F4), surface = Color(0xFF1C1C1C), onSurface = Color(0xFFF4F4F4),
             ) else lightColorScheme(
-                primary = Color(0xFF1C1C1C), surface = Color.White, onSurface = Color(0xFF171717),
+                primary = Color(0xFF1C1C1C), onPrimary = Color.White,
+                outline = Color(0xFF999999), onSurfaceVariant = Color(0xFF171717), surface = Color.White, onSurface = Color(0xFF171717),
             )
             MaterialTheme(colorScheme = scheme) {
                 Surface {
@@ -78,6 +80,8 @@ class SubscriptionPanelTest {
 
     @Test fun showsPlayLabelsAndRoutesTheThreeButtonsIndependently() {
         mount(StoreState(Access.Free, rates))
+        rule.onNodeWithText("결제되지 않습니다.", substring = true).assertIsDisplayed()
+        assertFalse(BuildConfig.PLAY_CHECKOUT_ENABLED)
         capture("offers")
         listOf("₩1,000" to Plan.MONTHLY, "₩9,900" to Plan.YEARLY, "₩20,000" to Plan.LIFETIME)
             .forEach { (price, expected) ->

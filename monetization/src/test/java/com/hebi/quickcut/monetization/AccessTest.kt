@@ -36,9 +36,12 @@ class AccessTest {
 
     @Test fun newPurchaseNeverStartsWhileEitherInventoryIsIncomplete() = runBlocking {
         val catalog = rates(listOf(month, year, once))
-        val status = resolve(listOf(paid.copy(token = "")), 100) { active }
+        val status = resolve(emptyList(), 100, incomplete = true) { active }
         assertFalse(Plan.entries.any { status.canStart(it, catalog, busy = false) })
         assertFalse(status.allowBanner(true, true, true))
+        assertEquals(Access.Lifetime(true),
+            resolve(listOf(full), 100, incomplete = true) { Access.Lifetime(false) })
+        assertEquals(active, resolve(listOf(paid), 100, incomplete = true) { active })
     }
 
     @Test fun duplicateOrInvalidOffersNeverFallBackToTheWrongPlan() {

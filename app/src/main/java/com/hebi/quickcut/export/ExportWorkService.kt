@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -127,9 +128,7 @@ class ExportWorkService : Service() {
             .setOngoing(true)
             .setProgress(100, state.progress ?: 0, state.progress == null)
         if (state.canCancel) {
-            val stop = PendingIntent.getService(this, 1, Intent(this, ExportWorkService::class.java)
-                .setAction(CANCEL).putExtra(WORK_ID, state.id),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val stop = cancelAction(this, state.id)
             builder.addAction(Notification.Action.Builder(null, "저장 중단", stop).build())
         }
         return builder.build()
@@ -140,6 +139,13 @@ class ExportWorkService : Service() {
         private const val CHANNEL_ID = "quickcut_export"
         private const val NOTIFICATION_ID = 1001
         private const val CANCEL = "com.hebi.quickcut.CANCEL_EXPORT"
+
+        internal fun cancelAction(context: Context, workId: String): PendingIntent {
+            // Extras do not distinguish PendingIntents. Never retarget an old notification to a new export.
+            val intent = Intent(context, ExportWorkService::class.java)
+                .setAction(CANCEL).setIdentifier(workId).putExtra(WORK_ID, workId)
+            return checkNotNull(PendingIntent.getService(context, 1, intent, PendingIntent.FLAG_IMMUTABLE))
+        }
     }
 }
 

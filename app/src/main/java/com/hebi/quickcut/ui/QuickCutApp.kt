@@ -136,7 +136,10 @@ fun QuickCutApp(
     val inspectingExport = model.inspectingExport
     var dismissedRecoveryNotice by remember { mutableStateOf<String?>(null) }
     var confirmUnreadableSessionReset by rememberSaveable { mutableStateOf(false) }
-    var showExportCancelConfirmation by rememberSaveable { mutableStateOf(false) }
+    val exportingId = if (model.page == QuickCutPage.EXPORTING) {
+        ExportWorkMonitor.status.collectAsState().value?.id
+    } else null
+    var cancelTargetId by rememberSaveable(exportingId) { mutableStateOf<String?>(null) }
     var showSaveOptions by rememberSaveable { mutableStateOf(false) }
     val selectedSaveAction by remember(settings) { settings.observeOriginalAction() }
         .collectAsState(initial = settings.loadOriginalAction())
@@ -331,7 +334,7 @@ fun QuickCutApp(
         when (model.page) {
             QuickCutPage.EDITOR -> model.requestExit()
             QuickCutPage.EXPORTING -> if (!model.isFinalizing)
-                showExportCancelConfirmation = true
+                cancelTargetId = exportingId
             QuickCutPage.COMPLETED -> model.startNew()
             else -> Unit
         }
@@ -480,8 +483,8 @@ fun QuickCutApp(
                     "실제 저장 방식은 완료 후 표시합니다. 다른 앱을 사용하거나 화면을 꺼도 저장은 계속됩니다.") +
                     model.exportDiagnostics.explanation().let { if (it.isBlank()) "" else "\n\n$it" },
                 progress = if (model.isFinalizing) null else model.progressPercent,
-                onCancel = if (model.isFinalizing) null
-                    else { { showExportCancelConfirmation = true } },
+                onCancel = if (model.isFinalizing || exportingId == null) null
+                    else { { cancelTargetId = exportingId } },
             )
             QuickCutPage.COMPLETED -> CompletedScreen(
                 videoUri = model.completedUri?.toString(),
@@ -669,14 +672,14 @@ fun QuickCutApp(
         )
     }
 
-    if (showExportCancelConfirmation && model.page == QuickCutPage.EXPORTING) {
+    if (exportingId != null && cancelTargetId == exportingId) {
         ExportCancelDialog(
             canCancel = !model.isFinalizing,
             onCancel = {
-                showExportCancelConfirmation = false
-                model.cancelExport()
+                cancelTargetId = null
+                ExportWorkMonitor.cancel(exportingId)
             },
-            onDismiss = { showExportCancelConfirmation = false },
+            onDismiss = { cancelTargetId = null },
         )
     }
 

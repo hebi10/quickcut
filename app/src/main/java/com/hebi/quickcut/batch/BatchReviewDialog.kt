@@ -61,7 +61,7 @@ import com.hebi.quickcut.ui.LocalCutPalette
 import com.hebi.quickcut.ui.preciseSeconds
 import com.hebi.quickcut.ui.preciseTime
 
-private enum class BatchReviewMethod(val label: String, val tag: String) {
+internal enum class BatchReviewMethod(val label: String, val tag: String) {
     FILES("영상별 설정 사용", "batch-review-method-files"),
     EXACT("설정한 구간으로 저장", "batch-review-method-exact"),
     FAST("빠른 저장이 가능한 영상만 저장", "batch-review-method-fast"),
@@ -79,8 +79,8 @@ internal fun BatchReviewDialog(
 ) {
     val palette = LocalCutPalette.current
     val files = overview.reviewedFiles
-    var fileChoices by remember(overview) { mutableStateOf(BatchExportChoicePolicy.defaults(files)) }
-    var method by remember(overview) { mutableStateOf(BatchReviewMethod.FILES) }
+    var fileChoices by overview.selection.choices
+    var method by overview.selection.method
     var showMethods by remember(overview) { mutableStateOf(false) }
     var showFiles by remember(overview) { mutableStateOf(false) }
     var expandedFile by remember(overview) { mutableStateOf<String?>(null) }
@@ -88,7 +88,7 @@ internal fun BatchReviewDialog(
     val listState = rememberLazyListState()
     val exactChoices = remember(files) { BatchExportChoicePolicy.shortcutChoices(files, ExportMode.ALLOW_REENCODE) }
     val fastChoices = remember(files) {
-        BatchExportChoicePolicy.shortcutChoices(files, ExportMode.FAST_ONLY, adjustStarts = true)
+        BatchExportChoicePolicy.fastChoices(files)
     }
     val choices = when (method) {
         BatchReviewMethod.FILES -> fileChoices
@@ -105,7 +105,7 @@ internal fun BatchReviewDialog(
         val (first, rest) = files.partition { it.uri in changedFirst }
         first + rest
     }
-    val fastOptionAvailable = files.any { it.canRecommend }
+    val fastOptionAvailable = fastChoices.values.any { it != BatchExportChoice.SKIP }
     val noSaveReason = when {
         files.isEmpty() -> "확인할 영상이 없어요."
         saveCount > 0 -> null
@@ -179,7 +179,9 @@ internal fun BatchReviewDialog(
                                         Text(if (method == BatchReviewMethod.FILES) "잘리는 구간 확인·변경" else "잘리는 구간 확인")
                                     }
                                 }
-                                overview.storageWarning?.let { BatchReviewNote(it, caution = true) }
+                                overview.storageWarning?.let {
+                                    BatchReviewNote("전체 영상 기준 · $it", caution = true)
+                                }
                                 when (originalAction) {
                                     OriginalAction.KEEP -> Unit
                                     OriginalAction.TRASH -> BatchReviewNote(
@@ -208,7 +210,7 @@ internal fun BatchReviewDialog(
                                                 val enabled = when (option) {
                                                     BatchReviewMethod.FILES -> true
                                                     BatchReviewMethod.EXACT -> exactChoices.containsValue(BatchExportChoice.EXACT)
-                                                    BatchReviewMethod.FAST -> fastChoices.values.any { it != BatchExportChoice.SKIP }
+                                                    BatchReviewMethod.FAST -> fastOptionAvailable
                                                 }
                                                 Row(
                                                     Modifier.fillMaxWidth().heightIn(min = 48.dp)

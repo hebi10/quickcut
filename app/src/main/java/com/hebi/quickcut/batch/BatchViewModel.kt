@@ -75,6 +75,11 @@ data class BatchFile(
     val edgeTrim: BatchEdgeTrim? = null,
 )
 
+internal class BatchReviewSelection(files: List<BatchReviewedFile>) {
+    val choices = mutableStateOf(BatchExportChoicePolicy.defaults(files))
+    val method = mutableStateOf(BatchReviewMethod.FILES)
+}
+
 data class BatchExportOverview(
     val ready: Int,
     val fast: Int,
@@ -88,8 +93,12 @@ data class BatchExportOverview(
     val storageWarning: String? = null,
     val datedCopyStorageAdvisory: Boolean = false,
 ) {
+    // Only the ViewModel's live review survives rotation. A new analysis (even a copy with
+    // identical files) must never inherit approval choices from Android's saved-state registry.
+    internal val selection = BatchReviewSelection(reviewedFiles)
+
     val adjustedFast: Int get() = if (reviewedFiles.isEmpty()) fast + adjustments.size
-        else reviewedFiles.count { !it.reencodeRequired && (it.fastAvailable || it.canRecommend) }
+        else BatchExportChoicePolicy.fastChoices(reviewedFiles).values.count { it != BatchExportChoice.SKIP }
     val adjustedSkips: Int get() = if (reviewedFiles.isEmpty()) skipped + needsEncoding - adjustments.size
         else reviewedFiles.size - adjustedFast
 }
@@ -307,6 +316,9 @@ class BatchViewModel internal constructor(
             else -> failure.message(clipCount)
         }
     }
+
+    internal fun overviewForReview(generation: Long): BatchExportOverview? =
+        pendingReview?.takeIf { it.generation == generation }?.overview
 
     fun isReviewCurrent(overview: BatchExportOverview, retryOnly: Boolean): Boolean {
         val review = pendingReview

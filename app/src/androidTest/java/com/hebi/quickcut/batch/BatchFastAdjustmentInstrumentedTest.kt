@@ -261,6 +261,21 @@ class BatchFastAdjustmentInstrumentedTest {
         composeRule.onNodeWithTag("batch-review-changed-files").assertDoesNotExist()
         assertFalse(model.isRunning)
         assertTrue(model.files.single().savedOutputUri == null)
+
+        val directUri = file.uri + "-copy"
+        val timeline = checkNotNull(file.requested)
+        val direct = file.copy(uri = directUri, fastAvailable = true, reencodeRequired = false,
+            suggestion = null, requested = timeline.copy(clips = timeline.clips.map { it.copy(uri = directUri) }))
+        val mixed = review.copy(reviewedFiles = listOf(direct, file.copy(suggestion = null)))
+        composeRule.runOnUiThread {
+            composeRule.activity.setContent {
+                QuickCutTheme { BatchReviewDialog(mixed, null, {}, {}, {}, {}) }
+            }
+        }
+        selectReviewMethod("fast")
+        composeRule.onNodeWithTag("batch-review-submit").assertTextContains("영상 1개 저장")
+        composeRule.onNodeWithTag("batch-review-changed-files").assertDoesNotExist()
+        assertFalse(model.isRunning)
     }
 
     @Test
@@ -396,6 +411,14 @@ class BatchFastAdjustmentInstrumentedTest {
         val includedAgain = hasText("영상별로 제외했던 영상 1개도 저장해요.")
         composeRule.onNodeWithTag("batch-review-list").performScrollToNode(includedAgain)
         composeRule.onNode(includedAgain).assertIsDisplayed()
+        composeRule.runOnIdle {
+            val retained = checkNotNull(model.overviewForReview(model.reviewGeneration))
+            assertEquals(BatchReviewMethod.FAST, retained.selection.method.value)
+            assertEquals(BatchExportChoice.SKIP, retained.selection.choices.value[uri])
+            val fresh = retained.copy()
+            assertEquals(BatchReviewMethod.FILES, fresh.selection.method.value)
+            assertEquals(BatchExportChoice.RECOMMENDED, fresh.selection.choices.value[uri])
+        }
         selectReviewMethod("files")
         composeRule.onNodeWithTag("batch-review-submit").assertTextContains("모두 제외하고 마치기").performClick()
         composeRule.waitUntil(30_000L) { model.runState == BatchRunState.FINISHED }

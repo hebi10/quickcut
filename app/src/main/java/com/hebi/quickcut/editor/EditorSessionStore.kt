@@ -5,14 +5,6 @@ import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class EditorSessionSnapshot(
-    val timeline: EditTimeline,
-    val selectedId: Long?,
-    val playPositionMs: Long,
-    val quickMode: Boolean,
-    val projectId: String? = null,
-)
-
 class EditorSessionReadException(cause: Throwable? = null) : IOException(
     "이전 편집 기록을 읽지 못했습니다. 기존 기록을 보호하고 있습니다.", cause,
 )

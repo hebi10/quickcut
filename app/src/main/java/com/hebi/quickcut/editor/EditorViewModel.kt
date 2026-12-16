@@ -45,6 +45,11 @@ enum class QuickCutPage {
     PICKER, IMPORTING, EDITOR, EXPORTING, COMPLETED,
 }
 
+internal sealed interface PickerOpenRequest {
+    class Project(val id: String) : PickerOpenRequest
+    class Videos(val uris: List<Uri>, val quickDefaults: QuickTrimSettings? = null) : PickerOpenRequest
+}
+
 internal data class EditorExportReview(
     val assessment: ExportAssessment,
     val timeline: EditTimeline,
@@ -97,6 +102,47 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             reportError("프로젝트는 저장했지만 마지막 선택 상태를 기록하지 못했습니다.")
         }
         return null
+    }
+
+    internal var pendingDraftReplacement by mutableStateOf<PickerOpenRequest?>(null)
+        private set
+
+    internal fun requestOpenFromPicker(context: Context, request: PickerOpenRequest) {
+        if (page != QuickCutPage.PICKER || isRecoveringExport || hasUnresolvedExport ||
+            pendingDraftReplacement != null) return
+        val draft = try {
+            sessionStore.load()
+        } catch (_: EditorSessionReadException) {
+            unreadableSession = true
+            hasRestorableSession = true
+            restoreRecoveryNotice = SESSION_RECORD_PROTECTED
+            return
+        }
+        if (draft?.needsReplacementConfirmation(projectStore::load) == true) {
+            pendingDraftReplacement = request
+            return
+        }
+        openFromPicker(context, request)
+    }
+
+    internal fun dismissDraftReplacement() { pendingDraftReplacement = null }
+
+    internal fun confirmDraftReplacement(context: Context, request: PickerOpenRequest) {
+        if (pendingDraftReplacement !== request) return
+        pendingDraftReplacement = null
+        openFromPicker(context, request)
+    }
+
+    private fun openFromPicker(context: Context, request: PickerOpenRequest) {
+        if (page != QuickCutPage.PICKER || isRecoveringExport || hasUnresolvedExport) return
+        // Do not clear the recovery record. Only a successful load may replace it.
+        when (request) {
+            is PickerOpenRequest.Project -> openProject(context, request.id)
+            is PickerOpenRequest.Videos -> {
+                changeQuickMode(request.quickDefaults != null)
+                importVideos(context, request.uris, quickDefaults = request.quickDefaults)
+            }
+        }
     }
 
     fun openProject(context: Context, id: String) {

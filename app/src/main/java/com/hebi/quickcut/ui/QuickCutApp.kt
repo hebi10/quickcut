@@ -75,6 +75,7 @@ import com.hebi.quickcut.batch.BatchViewModel
 import com.hebi.quickcut.segments.ExtractionScreen
 import com.hebi.quickcut.segments.ExtractionViewModel
 import com.hebi.quickcut.editor.EditorViewModel
+import com.hebi.quickcut.editor.PickerOpenRequest
 import com.hebi.quickcut.editor.EditTimeline
 import com.hebi.quickcut.editor.TrimInput
 import com.hebi.quickcut.editor.OriginalAction
@@ -181,6 +182,7 @@ fun QuickCutApp(
         }
     }
     LaunchedEffect(model.page) {
+        if (model.page == QuickCutPage.IMPORTING) selectedGalleryUris = emptyList()
         if (model.page != QuickCutPage.EDITOR) {
             model.dismissExportReview()
             model.cancelExportInspection()
@@ -222,8 +224,7 @@ fun QuickCutApp(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            model.changeQuickMode(true)
-            model.importVideos(context, listOf(uri), quickDefaults = settings.loadQuick())
+            model.requestOpenFromPicker(context, PickerOpenRequest.Videos(listOf(uri), settings.loadQuick()))
         }
     }
     var replacementUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -232,8 +233,12 @@ fun QuickCutApp(
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
-            model.changeQuickMode(false)
-            model.importVideos(context, uris, append = model.page == QuickCutPage.EDITOR)
+            if (model.page == QuickCutPage.EDITOR) {
+                model.changeQuickMode(false)
+                model.importVideos(context, uris, append = true)
+            } else {
+                model.requestOpenFromPicker(context, PickerOpenRequest.Videos(uris))
+            }
         }
     }
     val batchPicker = rememberLauncherForActivityResult(
@@ -266,6 +271,31 @@ fun QuickCutApp(
             activeGuide = null
             previousGuideRoute = guideRoute
         }
+    }
+
+    model.pendingDraftReplacement?.let { request ->
+        AlertDialog(
+            onDismissRequest = model::dismissDraftReplacement,
+            title = { QuickCutDialogHeading("이전 편집을 교체할까요?") },
+            text = {
+                CutInfoSection(
+                    title = "따로 보관하지 않은 편집 내용이 있습니다",
+                    message = "새 작업을 열면 ‘이전 편집 이어서 진행’에 남아 있는 내용이 바뀝니다. " +
+                        "기존 작업을 남기려면 먼저 이전 편집을 열어 프로젝트로 보관해 주세요.",
+                    caution = true,
+                )
+            },
+            confirmButton = {
+                Button(onClick = { model.confirmDraftReplacement(context, request) },
+                    shape = CutShape) { Text("교체하고 열기") }
+            },
+            dismissButton = {
+                TextButton(onClick = model::dismissDraftReplacement,
+                    shape = CutShape) { Text("취소") }
+            },
+            containerColor = palette.panel,
+            shape = CutDialogShape,
+        )
     }
 
     if (showProjectSave) {
@@ -359,9 +389,8 @@ fun QuickCutApp(
                     )
                 },
                 onImport = { selections ->
-                    selectedGalleryUris = emptyList()
-                    model.changeQuickMode(false)
-                    model.importVideos(context, selections.map(android.net.Uri::parse))
+                    model.requestOpenFromPicker(context,
+                        PickerOpenRequest.Videos(selections.map(android.net.Uri::parse)))
                 },
                 onDismiss = { selectedGalleryUris = emptyList() },
                 onHelp = showGuide,
@@ -423,7 +452,7 @@ fun QuickCutApp(
                 onPreferences = { showLastSettings = true },
                 onLicenses = { showLicenses = true },
                 projects = model.savedProjects,
-                onOpenProject = { model.openProject(context, it) },
+                onOpenProject = { model.requestOpenFromPicker(context, PickerOpenRequest.Project(it)) },
                 onDeleteProject = model::deleteProject,
                 onGallery = {
                     galleryPicker.launch(

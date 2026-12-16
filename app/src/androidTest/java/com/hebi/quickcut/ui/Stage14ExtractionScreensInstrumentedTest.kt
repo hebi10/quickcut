@@ -20,6 +20,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.DpSize
@@ -34,6 +36,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -126,13 +129,22 @@ class Stage14ExtractionScreensInstrumentedTest {
         save.assertIsNotEnabled()
         end.performTextReplacement("0.5")
         save.assertIsNotEnabled()
-        compose.onNodeWithText("구간 적용").performScrollTo().performClick()
+        // ForcedSize scales the tablet into a phone window. Invoke the displayed button's
+        // click action, then distinguish a rejected write from an incorrect save-button state.
+        compose.onNodeWithText("구간 적용").performScrollTo().assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
+        compose.runOnIdle {
+            assertNull(model.notice)
+            val applied = requireNotNull(model.selected).range
+            assertEquals(500L, applied.endMs)
+            assertEquals(applied, store.load()?.items?.single()?.range)
+        }
         save.assertIsEnabled()
         compose.runOnIdle {
             val applied = requireNotNull(model.selected).range
-            assertEquals(500L, applied.endMs)
             assertFalse(model.updateSegment(applied.id, 0L, 50L))
             assertEquals(applied, model.selected?.range)
+            assertEquals(applied, store.load()?.items?.single()?.range)
             assertNotNull(model.notice)
         }
     }

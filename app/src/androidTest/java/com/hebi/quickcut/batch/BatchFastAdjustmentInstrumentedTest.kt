@@ -447,7 +447,9 @@ class BatchFastAdjustmentInstrumentedTest {
         composeRule.runOnUiThread {
             model.draftLeadingSeconds = "120"
         }
-        openReview()
+        composeRule.onNodeWithTag("batch-save-summary")
+            .assertTextContains("선택 1개 · 예상 저장 0개 · 제외 1개")
+        openReview("제외 사유 확인")
         val uri = model.files.single().uri
         showReviewFile(uri)
         composeRule.onNodeWithTag("batch-review-list").performScrollToNode(
@@ -598,8 +600,9 @@ class BatchFastAdjustmentInstrumentedTest {
         }
     }
 
-    private fun openReview() {
-        composeRule.onNodeWithText("일괄 저장").performClick()
+    private fun openReview(expectedLabel: String = "일괄 저장") {
+        composeRule.onNodeWithTag("batch-save")
+            .assertTextContains(expectedLabel).assertIsEnabled().performClick()
         composeRule.waitUntil(30_000L) {
             composeRule.onAllNodes(hasTestTag("batch-review-dialog")).fetchSemanticsNodes().isNotEmpty()
         }

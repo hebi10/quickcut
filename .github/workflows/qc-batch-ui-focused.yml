@@ -15,6 +15,8 @@ on:
       - "app/src/androidTest/java/com/hebi/quickcut/batch/BatchRecoveryUiInstrumentedTest.kt"
       - "app/src/androidTest/java/com/hebi/quickcut/batch/BatchScreenInstrumentedTest.kt"
       - "app/src/androidTest/java/com/hebi/quickcut/ui/TrimInputInstrumentedTest.kt"
+      - "app/src/androidTest/java/com/hebi/quickcut/batch/BatchFastAdjustmentInstrumentedTest.kt"
+      - "app/src/androidTest/java/com/hebi/quickcut/ui/Stage18TextEditorScreensInstrumentedTest.kt"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -118,7 +120,7 @@ jobs:
           disable-animations: true
           script: >-
             gradle --no-daemon :app:connectedDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.ui.EditorDesignInstrumentedTest#largeFontBatchKeepsSelectionAndSaveReasonReachable,com.hebi.quickcut.ui.EditorDesignInstrumentedTest#extraLargeFontBatchKeepsInputsAndSaveReasonReachable,com.hebi.quickcut.batch.BatchRecoveryUiInstrumentedTest#emptyCorruptJournalShowsPersistentRecoveryActionAndBlocksStart,com.hebi.quickcut.batch.BatchScreenInstrumentedTest#modalSupportsMultipleTemplatesAndRemovingAnUnselectedRowPreservesDraft,com.hebi.quickcut.ui.TrimInputInstrumentedTest#acceptedRecommendationUsesRealEditorAndExporterWithoutChangingQuickDefaults,com.hebi.quickcut.ui.Stage14ExtractionScreensInstrumentedTest,com.hebi.quickcut.segments.Stage14MultiSegmentExportInstrumentedTest
+            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.ui.EditorDesignInstrumentedTest#largeFontBatchKeepsSelectionAndSaveReasonReachable,com.hebi.quickcut.ui.EditorDesignInstrumentedTest#extraLargeFontBatchKeepsInputsAndSaveReasonReachable,com.hebi.quickcut.batch.BatchRecoveryUiInstrumentedTest#emptyCorruptJournalShowsPersistentRecoveryActionAndBlocksStart,com.hebi.quickcut.batch.BatchScreenInstrumentedTest#modalSupportsMultipleTemplatesAndRemovingAnUnselectedRowPreservesDraft,com.hebi.quickcut.ui.TrimInputInstrumentedTest#acceptedRecommendationUsesRealEditorAndExporterWithoutChangingQuickDefaults,com.hebi.quickcut.ui.Stage14ExtractionScreensInstrumentedTest,com.hebi.quickcut.segments.Stage14MultiSegmentExportInstrumentedTest,com.hebi.quickcut.batch.BatchFastAdjustmentInstrumentedTest#unavailableFileShowsItsReasonAndDisablesUnsupportedSelections,com.hebi.quickcut.ui.TrimInputInstrumentedTest#failedQuickPickerDoesNotApplyDefaultsToRestoredSession,com.hebi.quickcut.ui.TrimInputInstrumentedTest#failedQuickPickerDoesNotApplyDefaultsToDetailedImport,com.hebi.quickcut.ui.Stage18TextEditorScreensInstrumentedTest#largeFontTabletRendersPinnedApplyAndMultipleLayers
       - name: Keep focused UI test XML
         if: always()
         uses: actions/upload-artifact@v4

@@ -198,8 +198,13 @@ class Stage18TextEditorScreensInstrumentedTest {
             .assertTextContains("두 번째 문구").performTextReplacement("수정 중")
         hideImeAndWait()
         compose.onNodeWithTag("text-section-timing").performScrollTo().performClick()
-        compose.onNodeWithTag("ui05a-text-timing-fields").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("text-end-seconds").performScrollTo().performTextReplacement("1.5")
+        // Switching sections clears text focus. Wait for the resulting inset change,
+        // then scroll to the actual input, since the stacked fields can exceed the viewport.
+        hideImeAndWait()
+        compose.onNodeWithTag("text-end-seconds").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("ui05a-text-timing-fields").assertIsDisplayed()
+        compose.onNodeWithTag("text-apply").assertIsDisplayed()
+        compose.onNodeWithTag("text-end-seconds").performTextReplacement("1.5")
         compose.onNodeWithTag("text-apply").assertIsNotEnabled()
         compose.onNodeWithTag("text-layer-1").assertIsNotEnabled()
         compose.onNodeWithTag("text-layer-add").assertIsNotEnabled()

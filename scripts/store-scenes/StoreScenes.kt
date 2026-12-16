@@ -219,8 +219,9 @@ class StoreScenes {
         show(true) { TextEditorScreen(clip, onApply = {}, onCancel = {}) }
         compose.onNodeWithTag("text-section-timing").performScrollTo().performClick()
         compose.onNodeWithTag("text-layer-timing").performScrollTo().assertIsDisplayed()
-        setSlider("text-preview-seek", 1_500f)
         compose.onNodeWithTag("text-video-preview").performScrollTo().assertIsDisplayed()
+        seekCaption(1_000L)
+        seekCaption(1_500L)
         compose.onNodeWithTag("text-selected-frame").assertIsDisplayed()
         val captionWidth = compose.onNodeWithTag("text-selected-frame").fetchSemanticsNode().size.width
         val videoWidth = compose.onNodeWithTag("text-video-preview").fetchSemanticsNode().size.width
@@ -228,6 +229,27 @@ class StoreScenes {
         compose.onNodeWithTag("text-layer-timing").assertIsDisplayed()
         compose.onNodeWithTag("text-apply").assertIsEnabled()
         shot("07", requireVideo = true, requireCaption = true)
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun seekCaption(at: Long) {
+        fun find(view: android.view.View): androidx.media3.common.Player? {
+            if (view is androidx.media3.ui.PlayerView) return view.player
+            if (view is android.view.ViewGroup) for (i in 0 until view.childCount) {
+                find(view.getChildAt(i))?.let { return it }
+            }
+            return null
+        }
+        setSlider("text-preview-seek", at.toFloat())
+        compose.waitUntil(18_000L) {
+            compose.runOnUiThread {
+                val player = find(compose.activity.window.decorView)
+                player != null && player.playbackState == androidx.media3.common.Player.STATE_READY &&
+                    !player.isPlaying && kotlin.math.abs(player.currentPosition - at) <= 50L
+            }
+        }
+        compose.waitForIdle()
+        SystemClock.sleep(500L)
     }
 
     @Test fun home() {
@@ -256,11 +278,11 @@ class StoreScenes {
         check(dir.isDirectory || dir.mkdirs())
         compose.waitForIdle()
         instrumentation.uiAutomation.waitForIdle(300L, 6_000L)
-        repeat(14) { attempt ->
-            if (requireCaption && attempt == 6) {
-                setSlider("text-preview-seek", 1_450f)
-                compose.waitForIdle()
-                setSlider("text-preview-seek", 1_500f)
+        var diagnostic = "no focused preview"
+        repeat(18) { attempt ->
+            if (requireCaption && attempt in listOf(6, 12)) {
+                seekCaption(if (attempt == 6) 1_250L else 1_750L)
+                seekCaption(1_500L)
             }
             SystemClock.sleep(400L)
             if (!compose.activity.window.decorView.hasWindowFocus()) return@repeat
@@ -269,12 +291,16 @@ class StoreScenes {
             val image = instrumentation.uiAutomation.takeScreenshot() ?: return@repeat
             try {
                 check(image.width == 1080 && image.height == 1920)
+                if (attempt == 17) File(dir, "inspect-$name.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
                 if (requireVideo) {
                     var chromatic = 0
                     for (y in 200..660 step 6) for (x in 120..960 step 6) {
                         val p = image.getPixel(x, y)
                         if (Color.blue(p) - Color.red(p) > 25 || Color.green(p) - Color.red(p) > 25) chromatic++
                     }
+                    diagnostic = "video pixels=$chromatic"
                     if (chromatic < 450) return@repeat
                 }
                 if (bounds != null) {
@@ -285,6 +311,7 @@ class StoreScenes {
                             if (Color.red(p) > 230 && Color.green(p) in 180..243 &&
                                 Color.blue(p) in 55..150 && Color.red(p) - Color.blue(p) > 106) glyphs++
                         }
+                    diagnostic += " caption pixels=$glyphs selection=$bounds"
                     if (glyphs < 320) return@repeat
                 }
                 File(dir, "$name.png").outputStream().use {
@@ -295,6 +322,6 @@ class StoreScenes {
                 image.recycle()
             }
         }
-        error("Scene $name never produced a visible, valid frame")
+        error("Scene $name never produced a visible, valid frame ($diagnostic)")
     }
 }

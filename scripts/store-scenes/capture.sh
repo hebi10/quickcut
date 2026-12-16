@@ -5,10 +5,21 @@ set -euo pipefail
 adb shell wm size 1080x1920
 adb shell wm density 320
 adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME
-gradle --no-daemon -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true \
+if ! gradle --no-daemon -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true \
   :app:connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.storeScenes=005 \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.ui.StoreScenes
+  -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.ui.StoreScenes; then
+  mkdir -p quickcut-design-review/diagnostics
+  for n in 01 02 03 04 05 06 07 08; do
+    for file in "$n.png" "inspect-$n.png"; do
+      if adb shell run-as com.hebi.quickcut test -s "files/store-005/$file"; then
+        timeout 20s adb exec-out run-as com.hebi.quickcut cat "files/store-005/$file" \
+          > "quickcut-design-review/diagnostics/$file"
+      fi
+    done
+  done
+  exit 1
+fi
 
 output=quickcut-design-review
 mkdir -p "$output"/{original,ko-KR}

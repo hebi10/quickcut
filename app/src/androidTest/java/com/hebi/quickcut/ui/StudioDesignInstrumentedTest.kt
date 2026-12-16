@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -136,24 +138,26 @@ class StudioDesignInstrumentedTest {
         checkForUpdate: (suspend () -> String?)? = null,
     ) {
         composeRule.setContent {
-            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, height.dp))) {
-                DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
-                    QuickCutTheme(modeOverride = QuickCutThemeMode.LIGHT) {
-                        Box(Modifier.fillMaxSize().background(LocalCutPalette.current.background)) {
-                            StudioStartScreen(
-                                onQuick = { events += "quick" },
-                                onSelect = { events += "detailed" },
-                                onBatch = { events += "batch" },
-                                onExtraction = { events += "segments" },
-                                onGallery = { events += "gallery" },
-                                canRestore = canRestore,
-                                onRestore = { events += "restore" },
-                                quickSettings = QuickTrimSettings(4_000L, 1_500L, true),
-                                dateMode = SaveDateMode.ORIGINAL,
-                                onPreferences = { events += "preferences" },
-                                onLicenses = { events += "licenses" },
-                                checkForUpdate = checkForUpdate,
-                            )
+            Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, height.dp))) {
+                    DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
+                        QuickCutTheme(modeOverride = QuickCutThemeMode.LIGHT) {
+                            Box(Modifier.fillMaxSize().background(LocalCutPalette.current.background)) {
+                                StudioStartScreen(
+                                    onQuick = { events += "quick" },
+                                    onSelect = { events += "detailed" },
+                                    onBatch = { events += "batch" },
+                                    onExtraction = { events += "segments" },
+                                    onGallery = { events += "gallery" },
+                                    canRestore = canRestore,
+                                    onRestore = { events += "restore" },
+                                    quickSettings = QuickTrimSettings(4_000L, 1_500L, true),
+                                    dateMode = SaveDateMode.ORIGINAL,
+                                    onPreferences = { events += "preferences" },
+                                    onLicenses = { events += "licenses" },
+                                    checkForUpdate = checkForUpdate,
+                                )
+                            }
                         }
                     }
                 }

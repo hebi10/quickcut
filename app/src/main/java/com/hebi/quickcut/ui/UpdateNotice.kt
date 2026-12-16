@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -73,9 +74,10 @@ internal fun PlayUpdateSettingsButton() {
             .toggleable(value = enabled, role = Role.Switch) {
                 settings.setAutomaticUpdatesEnabled(it)
                 enabled = it
-            },
+            }
+            .padding(start = CutSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(CutSpacing.sm),
+        horizontalArrangement = Arrangement.spacedBy(CutSpacing.xs),
     ) {
         Text("새 버전 자동 확인", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Switch(checked = enabled, onCheckedChange = null)
@@ -119,7 +121,7 @@ internal fun HomeUpdateNotice(check: suspend () -> String?) {
         title = { Text("새 버전이 있습니다", style = MaterialTheme.typography.headlineSmall) },
         text = {
             Text(
-                "QuickCut $label 버전이 출시됐습니다. 이 기기에서 업데이트할 수 있는지 Google Play에서 확인하세요.",
+                "QuickCut $label\n기기별로 제공 시점이 다를 수 있어요.",
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             )
         },

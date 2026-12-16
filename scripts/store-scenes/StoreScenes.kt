@@ -162,6 +162,11 @@ class StoreScenes {
         show(false) { ExtractionScreen(model, onSelectVideo = {}, onBack = {}) }
         frames(3)
         compose.onNodeWithText("개별 저장 · 3개").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        // Include the list's real bottom inset instead of a sliver of the previous player.
+        compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("개별 저장 · 3개")))
+            .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 64f) }
+        compose.waitForIdle()
+        compose.onNodeWithText("개별 저장 · 3개").assertIsDisplayed()
         compose.onNodeWithTag("extraction-row-1").assertIsDisplayed()
         compose.onNodeWithTag("extraction-row-3").assertIsSelected()
         shot("03")
@@ -206,6 +211,8 @@ class StoreScenes {
         setSlider("audio-fade-in", 1f)
         setSlider("audio-fade-out", 1.5f)
         compose.onNodeWithTag("audio-fade-out").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("audio-reset").performScrollTo()
+        compose.onNodeWithText("소리 적용 예상 파형").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("원본 음량 · 75%").assertIsDisplayed()
         compose.onNodeWithText("페이드 아웃 · 00:01.5").assertIsDisplayed()
         compose.onNodeWithTag("audio-waveform").assertIsDisplayed()
@@ -226,6 +233,8 @@ class StoreScenes {
         val captionWidth = compose.onNodeWithTag("text-selected-frame").fetchSemanticsNode().size.width
         val videoWidth = compose.onNodeWithTag("text-video-preview").fetchSemanticsNode().size.width
         check(captionWidth.toFloat() / videoWidth in 0.44f..0.78f)
+        compose.onNodeWithTag("ui05a-text-timing-fields").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("text-selected-frame").assertIsDisplayed()
         compose.onNodeWithTag("text-layer-timing").assertIsDisplayed()
         compose.onNodeWithTag("text-apply").assertIsEnabled()
         shot("07", requireVideo = true, requireCaption = true)

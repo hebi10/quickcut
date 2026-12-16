@@ -3,34 +3,27 @@ package com.hebi.quickcut.ui
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -59,14 +52,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.hebi.quickcut.editor.CropGeometry
 import com.hebi.quickcut.editor.CropRatio
 import com.hebi.quickcut.editor.CropRegion
 import com.hebi.quickcut.editor.VideoClip
-import com.hebi.quickcut.media.MediaReader
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -90,7 +84,7 @@ fun CropEditorScreen(
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val retriever = MediaMetadataRetriever()
-                val (width, height) = try {
+                try {
                     retriever.setDataSource(context.applicationContext, Uri.parse(clip.uri))
                     val originalW = retriever.extractMetadata(
                         MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
@@ -98,14 +92,20 @@ fun CropEditorScreen(
                         MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
                     val rotation = retriever.extractMetadata(
                         MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-                    if (rotation % 180 != 0) originalH to originalW
-                    else originalW to originalH
+                    val (width, height) = if (rotation % 180 != 0) originalH to originalW
+                        else originalW to originalH
+                    require(width > 0 && height > 0)
+                    // A single detail frame for the full preview. Keep it out of the strip cache.
+                    val frame = runCatching {
+                        retriever.getScaledFrameAtTime(
+                            clip.startMs.coerceAtLeast(0L) * 1_000L,
+                            MediaMetadataRetriever.OPTION_CLOSEST, 1080, 1080,
+                        )
+                    }.getOrNull()
+                    CropPreviewSource(width, height, frame)
                 } finally {
                     retriever.release()
                 }
-                require(width > 0 && height > 0)
-                CropPreviewSource(width, height,
-                    MediaReader.thumbnail(context.applicationContext, Uri.parse(clip.uri), clip.startMs))
             }.getOrElse { CropPreviewSource(0, 0, null) }
         }
     }
@@ -123,26 +123,9 @@ fun CropEditorScreen(
     var showFineControls by rememberSaveable(clip.id) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(palette.background)) {
+      ClipToolHeader("crop", "화면 비율·크롭", "선택한 클립에만 적용", onCancel, onHelp)
       Column(Modifier.weight(1f).verticalScroll(rememberScrollState())
-        .padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("화면 비율·크롭", color = palette.primaryText,
-                    style = MaterialTheme.typography.titleLarge)
-                Text("선택한 클립에만 적용", color = palette.secondaryText,
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            Row {
-                IconButton(onClick = { onHelp("crop") }, modifier = Modifier.size(48.dp)
-                    .testTag("crop-help")) {
-                    Icon(CutIcons.Info, contentDescription = "크롭 사용법")
-                }
-                IconButton(onClick = onCancel, modifier = Modifier.size(48.dp)) {
-                    Icon(CutIcons.Back, contentDescription = "편집 화면으로")
-                }
-            }
-        }
+        .padding(CutSpacing.lg), verticalArrangement = Arrangement.spacedBy(CutSpacing.md)) {
         FirstVisitGuideBanner("crop", onHelp)
 
         if (source == null) {
@@ -156,9 +139,9 @@ fun CropEditorScreen(
             OutlinedButton(onClick = onCancel) { Text("편집 화면으로") }
         } else {
             val active = requireNotNull(source)
-            Text("크롭 영역 미리보기", color = palette.primaryText,
-                style = MaterialTheme.typography.titleMedium)
-            BoxWithConstraints(Modifier.fillMaxWidth().height(320.dp),
+            val ratioLabel = active.aspectLabel(region)
+            val rangeLabel = "가로 ${(region.width * 100f).roundToInt()}% · 세로 ${(region.height * 100f).roundToInt()}%"
+            BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black),
                 contentAlignment = Alignment.Center) {
                 val aspect = active.width.toFloat() / active.height
                 val frameHeight = minOf(320.dp, maxWidth / aspect)
@@ -167,6 +150,7 @@ fun CropEditorScreen(
                     Modifier.size(frameWidth, frameHeight)
                         .background(Color.Black)
                         .testTag("crop-preview")
+                        .semantics { stateDescription = "선택 영역 $ratioLabel, $rangeLabel" }
                         .pointerInput(frameWidth, frameHeight) {
                             detectTransformGestures { _, pan, zoom, _ ->
                                 val updated = latestRegion.zoom(zoom)
@@ -187,21 +171,18 @@ fun CropEditorScreen(
                             drawRect(shade, Offset(0f, top), Size(left, bottom - top))
                             drawRect(shade, Offset(right, top), Size(size.width - right, bottom - top))
                             drawRect(shade, Offset(0f, bottom), Size(size.width, size.height - bottom))
-                            drawRect(palette.timelineMarker, Offset(left, top),
-                                Size(right - left, bottom - top), style = Stroke(width = 3.dp.toPx()))
+                            // Keep a clear edge on both light and dark frames without implying corner handles.
+                            val bounds = Size(right - left, bottom - top)
+                            drawRect(Color.Black.copy(alpha = 0.52f), Offset(left, top), bounds,
+                                style = Stroke(width = 4.dp.toPx()))
+                            drawRect(Color.White, Offset(left, top), bounds,
+                                style = Stroke(width = 2.dp.toPx()))
                             for (i in 1..2) {
                                 val x = left + (right - left) * i / 3f
                                 val y = top + (bottom - top) * i / 3f
-                                drawLine(palette.timelineMarker.copy(alpha = 0.90f),
-                                    Offset(x, top), Offset(x, bottom), strokeWidth = 1.dp.toPx())
-                                drawLine(palette.timelineMarker.copy(alpha = 0.90f),
-                                    Offset(left, y), Offset(right, y), strokeWidth = 1.dp.toPx())
-                            }
-                            for (corner in listOf(
-                                Offset(left, top), Offset(right, top),
-                                Offset(left, bottom), Offset(right, bottom)
-                            )) {
-                                drawCircle(Color.White, radius = 5.dp.toPx(), center = corner)
+                                val grid = Color.White.copy(alpha = 0.72f)
+                                drawLine(grid, Offset(x, top), Offset(x, bottom), strokeWidth = 1.dp.toPx())
+                                drawLine(grid, Offset(left, y), Offset(right, y), strokeWidth = 1.dp.toPx())
                             }
                         }
                 ) {
@@ -215,14 +196,23 @@ fun CropEditorScreen(
                     }
                 }
             }
-            Text("영상을 손가락으로 이동하고 두 손가락으로 확대·축소할 수 있습니다.",
+            if (active.image == null) {
+                Text("첫 화면을 불러오지 못했습니다. 원본 크기를 기준으로 범위를 표시합니다.",
+                    color = palette.warning, style = MaterialTheme.typography.bodySmall)
+            }
+            Text("한 손가락으로 범위를 옮기고 두 손가락으로 확대하거나 축소하세요.",
                 color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
-
-            Text("화면 비율", color = palette.primaryText,
-                style = MaterialTheme.typography.titleMedium)
-            Text("선택한 비율 · ${preset.label}", color = palette.secondaryText,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("ui07a-crop-current-ratio"))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("선택한 비율 · ${preset.label}", color = palette.primaryText,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f).testTag("ui07a-crop-current-ratio"))
+                TextButton(onClick = {
+                    preset = CropRatio.ORIGINAL
+                    region = CropRegion.FULL
+                }, modifier = Modifier.heightIn(min = CutSizes.touchTarget).testTag("crop-reset")) {
+                    Text("초기화")
+                }
+            }
             val chooseRatio: (CropRatio) -> Unit = { ratio ->
                 if (ratio == CropRatio.ORIGINAL) region = CropRegion.FULL
                 else if (ratio != CropRatio.FREE) {
@@ -231,36 +221,28 @@ fun CropEditorScreen(
                 preset = ratio
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                if (maxWidth < 480.dp || LocalDensity.current.fontScale >= 1.5f) {
-                    // All five ratios remain visible on a 320–360dp phone:
-                    // no horizontal scroll gesture can intercept a chip tap.
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CropRatio.entries.take(3).forEach { ratio ->
-                                CropRatioOption(ratio, preset == ratio) { chooseRatio(ratio) }
+                val compact = maxWidth < 480.dp || LocalDensity.current.fontScale >= 1.5f
+                val columns = if (compact) 3 else CropRatio.entries.size
+                Column(verticalArrangement = Arrangement.spacedBy(CutSpacing.sm)) {
+                    CropRatio.entries.chunked(columns).forEach { ratios ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CutSpacing.sm)) {
+                            ratios.forEach { ratio ->
+                                CropRatioOption(ratio, preset == ratio, Modifier.weight(1f)) {
+                                    chooseRatio(ratio)
+                                }
                             }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CropRatio.entries.drop(3).forEach { ratio ->
-                                CropRatioOption(ratio, preset == ratio) { chooseRatio(ratio) }
-                            }
-                        }
-                    }
-                } else {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CropRatio.entries.forEach { ratio ->
-                            CropRatioOption(ratio, preset == ratio) { chooseRatio(ratio) }
                         }
                     }
                 }
             }
-            Text("위치 및 확대", color = palette.primaryText,
-                style = MaterialTheme.typography.titleSmall)
-            Text("선택 범위 · 가로 ${(region.width * 100f).toInt()}% · 세로 ${(region.height * 100f).toInt()}%",
-                color = palette.secondaryText,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("ui05a-crop-selection"))
+            Column(verticalArrangement = Arrangement.spacedBy(CutSpacing.xs)) {
+                Text("선택 영역 · $ratioLabel", color = palette.primaryText,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.testTag("crop-selected-aspect"))
+                Text("원본 대비 $rangeLabel", color = palette.secondaryText,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("ui05a-crop-selection"))
+            }
             TextButton(
                 onClick = { showFineControls = !showFineControls },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -308,35 +290,23 @@ fun CropEditorScreen(
             if (preset == CropRatio.FREE) {
                 Text("자유 비율 크기", color = palette.primaryText,
                     style = MaterialTheme.typography.titleSmall)
-                Text("가로 ${(region.width * 100f).toInt()}%",
+                Text("가로 ${(region.width * 100f).roundToInt()}%",
                     color = palette.secondaryText)
                 Slider(value = region.width, onValueChange = {
                     region = region.resize(it, region.height)
                 }, valueRange = 0.05f..1f, modifier = Modifier.testTag("crop-free-width"))
-                Text("세로 ${(region.height * 100f).toInt()}%",
+                Text("세로 ${(region.height * 100f).roundToInt()}%",
                     color = palette.secondaryText)
                 Slider(value = region.height, onValueChange = {
                     region = region.resize(region.width, it)
                 }, valueRange = 0.05f..1f, modifier = Modifier.testTag("crop-free-height"))
             }
-            OutlinedButton(
-                onClick = {
-                    preset = CropRatio.ORIGINAL
-                    region = CropRegion.FULL
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("crop-reset"),
-                shape = CutShape,
-            ) { Text("원본 비율로 초기화") }
-            Text("크롭 적용 시 영상 재인코딩이 필요하며, 저장 전에 별도로 확인합니다.",
+            Text("크롭한 영상은 저장 전에 재인코딩 여부를 확인합니다.",
                 color = palette.secondaryText,
                 style = MaterialTheme.typography.bodySmall)
         }
       }
-      Row(
-          Modifier.fillMaxWidth().background(palette.surface).padding(12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
+      ClipToolActions {
           OutlinedButton(onClick = onCancel,
               modifier = Modifier.weight(1f).heightIn(min = 52.dp),
               shape = CutShape) { Text("취소") }
@@ -348,27 +318,34 @@ fun CropEditorScreen(
     }
 }
 
+// The free preset keeps the last region. Report the actual visible aspect, including rotation.
+private fun CropPreviewSource.aspectLabel(region: CropRegion): String {
+    val aspect = (width * region.width) / (height * region.height)
+    return CropRatio.entries.firstOrNull { ratio ->
+        ratio.aspect?.let { abs(aspect - it) < 0.001f } == true
+    }?.label ?: String.format(Locale.getDefault(), "%.2f:1", aspect)
+}
+
 @Composable
 private fun CropRatioOption(
     ratio: CropRatio,
-    selected: Boolean,
+    isSelected: Boolean,
+    modifier: Modifier,
     onClick: () -> Unit,
 ) {
     val palette = LocalCutPalette.current
-    FilterChip(
-        selected = selected,
+    OutlinedButton(
         onClick = onClick,
-        modifier = Modifier.width(86.dp).heightIn(min = 48.dp)
-            .testTag("crop-preset-${ratio.name}"),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp, if (selected) palette.accent else palette.border
+        modifier = modifier.heightIn(min = CutSizes.touchTarget)
+            .testTag("crop-preset-${ratio.name}").semantics { selected = isSelected },
+        contentPadding = PaddingValues(horizontal = CutSpacing.xs, vertical = CutSpacing.sm),
+        border = BorderStroke(1.dp, if (isSelected) palette.accent else palette.border),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (isSelected) palette.accent else palette.surface,
+            contentColor = if (isSelected) palette.onAccent else palette.primaryText,
         ),
         shape = CutShape,
-        label = {
-            Text(ratio.label,
-                color = if (selected) palette.primaryText else palette.secondaryText)
-        },
-    )
+    ) { Text(ratio.label, style = MaterialTheme.typography.labelLarge) }
 }
 
 @Composable

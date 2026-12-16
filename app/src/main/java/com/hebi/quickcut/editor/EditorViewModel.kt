@@ -751,7 +751,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun trimClip(id: Long, startMs: Long, endMs: Long) {
         if (isRecoveringExport || hasUnresolvedExport) return
         if (timeline.clipAt(id) == null) return
-        val edited = runCatching { timeline.updateRange(id, startMs, endMs) }.getOrNull() ?: return
+        val edited = runCatching {
+            timeline.updateRange(id, startMs, endMs, gestureStart = activeTrim?.timeline ?: timeline)
+        }.getOrNull() ?: return
         if (edited == timeline) return
         needsReencodeConsent = false
         if (activeTrim == null) recordChange()

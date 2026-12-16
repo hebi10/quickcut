@@ -15,6 +15,30 @@ class EditTimelineTest {
         assertEquals(30_000L, result.clips.first().sourceDurationMs)
     }
 
+    @Test fun returningToDisplayedRangeKeepsExactTrimBoundaries() {
+        val exact = source.withRangeUs(123_456L, 8_765_432L)
+        val original = EditTimeline(listOf(exact))
+        assertEquals(original, original.updateRange(exact.id, exact.startMs, exact.endMs))
+    }
+
+    @Test fun aSingleDragReframesFromItsStartAndPreservesOtherClips() {
+        val clip = source.copy(
+            audio = AudioAdjustment(fadeInMs = 3_000L),
+            textLayers = listOf(TextLayer(10L, "제목", 5_000L, 6_000L)),
+        )
+        val other = source.copy(id = 2L)
+        val original = EditTimeline(listOf(clip, other))
+        val narrow = original.updateRange(1L, 0L, 2_000L)
+        assertTrue(narrow.clips.first().textLayers.isEmpty())
+        assertEquals(2_000L, narrow.clips.first().audio.fadeInMs)
+        val final = narrow.toggleMute(2L).updateRange(1L, 1_000L, 8_000L, gestureStart = original)
+        assertEquals(clip.audio, final.clips.first().audio)
+        assertEquals(listOf(TextLayer(10L, "제목", 4_000L, 5_000L)), final.clips.first().textLayers)
+        assertTrue(final.clips.last().muted)
+        // A new edit after releasing the handle must not resurrect removed layers.
+        assertTrue(narrow.updateRange(1L, 1_000L, 8_000L).clips.first().textLayers.isEmpty())
+    }
+
     @Test fun splitProducesTwoContinuousClips() {
         val result = EditTimeline(listOf(source)).split(1, 10_000, newId = 2)
         assertEquals(2, result.clips.size)

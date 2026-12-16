@@ -164,6 +164,20 @@ class ProjectStoreInstrumentedTest {
             assertEquals(id, restarted.activeProjectId)
             assertTrue(checkNotNull(projects.load(id)).timeline.clips.single().muted)
             assertFalse(checkNotNull(projects.load(other)).timeline.clips.single().muted)
+            withContext(Dispatchers.Main) {
+                val caption = TextLayer(1L, "자막", 500L, 900L)
+                restarted.applyTextLayers(clip.id, listOf(caption))
+                val beforeTrim = restarted.timeline
+                restarted.beginTrim()
+                restarted.trimSelected(0L, 300L)
+                assertTrue(restarted.selectedClip!!.textLayers.isEmpty())
+                restarted.trimSelected(0L, 1_000L)
+                restarted.finishTrim()
+                assertEquals(listOf(caption), restarted.selectedClip!!.textLayers)
+                assertEquals(1_000L, restarted.selectedClip!!.endMs)
+                restarted.undo()
+                assertEquals(beforeTrim, restarted.timeline)
+            }
         } finally {
             withContext(Dispatchers.Main) { models.clear() }
             created.forEach { projects.delete(it) }

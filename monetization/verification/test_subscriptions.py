@@ -45,7 +45,7 @@ class SubscriptionTest(unittest.TestCase):
 
     def one_time(self):
         self.play.row = {
-            "testPurchaseContext": {},
+            "testPurchaseContext": {"fopType": "TEST"},
             "obfuscatedExternalAccountId": "a"*64,
             "purchaseStateContext": {"purchaseState": "PURCHASED"},
             "acknowledgementState": "ACKNOWLEDGEMENT_STATE_PENDING",
@@ -93,6 +93,63 @@ class SubscriptionTest(unittest.TestCase):
         self.play.row["purchaseStateContext"]["purchaseState"] = "CANCELLED"
         self.assertEqual(self.lifetime(), {"status": "free"})
         self.assertFalse(self.play.acknowledged)
+
+    def test_late_success_cannot_revive_a_refunded_permanent_purchase(self):
+        details = self.one_time()
+        self.assertEqual(self.lifetime()["status"], "lifetime")
+        details["refundableQuantity"] = 0
+        self.assertEqual(self.lifetime()["status"], "free")
+        details["refundableQuantity"] = 1
+        self.assertNotEqual(self.lifetime()["status"], "lifetime")
+
+    def test_only_test_cards_and_non_rental_non_preorder_products_are_eligible(self):
+        for payment in ({}, {"fopType": "FOP_TYPE_UNSPECIFIED"}):
+            self.one_time()
+            self.play.row["testPurchaseContext"] = payment
+            self.assertEqual(self.lifetime()["status"], "retry")
+        for field in ("preorderOfferDetails", "rentOfferDetails"):
+            details = self.one_time()
+            details[field] = {}
+            self.assertEqual(self.lifetime()["status"], "retry")
+        self.assertFalse(self.play.acknowledged)
+
+    def test_failed_upgrade_checks_the_prior_purchase_and_detects_cycles(self):
+        previous = self.play.row
+        aborted = dict(previous, subscriptionState="SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED",
+                       linkedPurchaseToken="original")
+        self.play.get = lambda token: previous if token == "original" else aborted
+        self.assertEqual(self.check()["status"], "verified")
+        self.assertEqual(self.play.acknowledged, ["original"])
+        self.play.get = lambda token: aborted
+        self.assertEqual(self.check()["status"], "retry")
+
+    def test_recheck_after_lost_ack_result_is_idempotent(self):
+        ack = self.play.acknowledge
+
+        def lost(token):
+            ack(token)
+            raise TimeoutError
+
+        self.play.acknowledge = lost
+        self.assertEqual(self.check()["status"], "verified")
+        self.play.row["acknowledgementState"] = "ACKNOWLEDGEMENT_STATE_PENDING"
+        self.assertEqual(self.check()["status"], "verified")
+        self.assertEqual(self.play.acknowledged, ["purchase-1"])
+
+    def test_suspended_or_paused_subscription_never_unlocks_new_purchases(self):
+        for state in ("ON_HOLD", "PAUSED"):
+            self.play.row["subscriptionState"] = "SUBSCRIPTION_STATE_" + state
+            self.assertEqual(self.check()["status"], "retry")
+
+    def test_unknown_product_cannot_select_a_verification_api(self):
+        self.assertEqual(handle(b'{"product":"unknown","purchaseToken":"one"}',
+                                "a"*64, self.play, self.db), {"status": "retry"})
+        self.assertFalse(self.play.acknowledged)
+
+    def test_purchase_rejects_cross_product_switch_on_an_existing_token(self):
+        self.assertEqual(self.check(token="one")["status"], "verified")
+        self.one_time()
+        self.assertEqual(self.lifetime(), {"status": "retry"})
 
     def test_initial_grant_restores_without_double_acknowledgement(self):
         for plan in ("monthly", "yearly"):

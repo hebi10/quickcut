@@ -34,6 +34,13 @@ class AccessTest {
         assertEquals("y", result[Plan.YEARLY]?.token)
     }
 
+    @Test fun newPurchaseNeverStartsWhileEitherInventoryIsIncomplete() = runBlocking {
+        val catalog = rates(listOf(month, year, once))
+        val status = resolve(listOf(paid.copy(token = "")), 100) { active }
+        assertFalse(Plan.entries.any { status.canStart(it, catalog, busy = false) })
+        assertFalse(status.allowBanner(true, true, true))
+    }
+
     @Test fun duplicateOrInvalidOffersNeverFallBackToTheWrongPlan() {
         assertEquals(setOf(Plan.YEARLY), rates(listOf(year, month, month.copy(token = "m2"))).keys)
         for (offer in listOf(month.copy(period = "P1Y"), year.copy(currency = "USD"),
@@ -103,5 +110,18 @@ class AccessTest {
             assertFalse(Access.Pending.canStart(choice, plans, false))
             assertFalse(Access.Unknown.canStart(choice, plans, false))
         }
+    }
+
+    @Test fun completedPlayQueryBeatsPendingCallbackForSamePurchaseToken() = runBlocking {
+        val result = resolve(listOf(paid.copy(pending = true), paid), 100) { active }
+        assertEquals(active, result)
+    }
+
+    @Test fun partialInventoryStillHonorsVerifiedPermanentAccessAndWarnsAboutTheUnknownPlan() = runBlocking {
+        val result = resolve(listOf(paid, full), 100) {
+            if (it.product == PERMANENT) Access.Lifetime(false) else Access.Unknown
+        }
+        assertEquals(Access.Lifetime(true), result)
+        assertFalse(result.canStart(Plan.MONTHLY, rates(listOf(month)), false))
     }
 }

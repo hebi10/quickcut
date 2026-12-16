@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -282,10 +286,14 @@ fun QuickTrimScreen(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(palette.background)) {
-        val fontScale = LocalDensity.current.fontScale
-        val compactHeader = maxWidth / fontScale < 350.dp && maxHeight >= 480.dp
-        val sideBySide = maxWidth > maxHeight && maxWidth >= 480.dp &&
-            (maxWidth / fontScale >= 480.dp || maxHeight < 480.dp)
+        // Resizing for the keyboard must not dispose the focused trim field.
+        val density = LocalDensity.current
+        val keyboard = (WindowInsets.ime.getBottom(density) -
+            WindowInsets.navigationBars.getBottom(density)).coerceAtLeast(0)
+        val windowHeight = maxHeight + with(density) { keyboard.toDp() }
+        val compactHeader = maxWidth < 350.dp || (maxWidth / density.fontScale < 350.dp && windowHeight >= 480.dp)
+        val sideBySide = maxWidth > windowHeight && maxWidth >= 480.dp &&
+            (maxWidth / density.fontScale >= 480.dp || windowHeight < 480.dp)
         val controls: @Composable (Modifier) -> Unit = { controlsModifier ->
             QuickTrimControls(
                 clip, leadingText, trailingText, valid, canSave,
@@ -353,8 +361,9 @@ fun QuickTrimScreen(
                     controls(Modifier.weight(1f).fillMaxHeight())
                 }
             } else {
+                val previewArea = if (keyboard > 0) Modifier.height(0.dp).clipToBounds() else Modifier.weight(1f)
                 QuickPreview(player, isPlaying, clip.durationMs, model.playPositionMs,
-                    onPlay, preview::seek, Modifier.fillMaxWidth().weight(1f), output, outputChanged)
+                    onPlay, preview::seek, previewArea.fillMaxWidth(), output, outputChanged)
                 controls(Modifier.fillMaxWidth().weight(1.24f))
             }
         }

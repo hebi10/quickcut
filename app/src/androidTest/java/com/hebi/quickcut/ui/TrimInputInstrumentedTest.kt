@@ -419,7 +419,14 @@ class TrimInputInstrumentedTest {
         composeRule.onNodeWithText("자르기").performClick()
         composeRule.onAllNodes(hasSetTextAction())[0].performTextReplacement("-")
         assertInvalidDetailedDraft()
-        composeRule.onNode(hasClickAction() and hasText(formatTime(model.timeline.totalDurationMs))).performClick()
+        composeRule.runOnUiThread {
+            val window = composeRule.activity.window
+            WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
+        }
+        waitForKeyboard(visible = false)
+        assertInvalidDetailedDraft()
+        composeRule.onNode(hasClickAction() and hasText(formatTime(model.timeline.totalDurationMs)))
+            .performScrollTo().assertIsDisplayed().performClick()
         composeRule.onNodeWithText("영상 저장", substring = false).assertIsNotEnabled()
     }
 

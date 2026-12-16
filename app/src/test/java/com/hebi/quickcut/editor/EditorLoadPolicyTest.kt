@@ -43,6 +43,24 @@ class EditorLoadPolicyTest {
         assertEquals(listOf("saved", "other", "saved"), saved.clips.map { it.uri })
     }
 
+    @Test fun shorterReplacementLimitsFutureTrimsWithoutChangingExistingEdits() {
+        val result = reconnectSavedTimeline(saved, "saved", "new", SavedSourceMetadata(9_000L, true))
+        assertEquals(listOf(9_000L, 8_000L, 9_000L), result.clips.map { it.sourceDurationMs })
+        assertEquals(123_456L, result.clips.first().startUs)
+        assertEquals(4_567_890L, result.clips.first().endUs)
+        assertEquals(saved.clips[1], result.clips[1])
+        assertThrows(IllegalArgumentException::class.java) { result.updateRange(8L, 6_000L, 9_001L) }
+    }
+
+    @Test fun longerReplacementUpdatesExistingReferencesWithoutExtendingSelections() {
+        val alias = VideoClip(10L, "new", 10_500L, 1_000L, 10_500L)
+        val original = saved.append(listOf(alias))
+        val result = reconnectSavedTimeline(original, "saved", "new", SavedSourceMetadata(11_000L, true))
+        assertEquals(original.totalDurationUs, result.totalDurationUs)
+        assertEquals(listOf(11_000L, 8_000L, 11_000L, 11_000L), result.clips.map { it.sourceDurationMs })
+        assertEquals(11_000L, result.updateRange(10L, 1_000L, 11_000L).clips.last().endMs)
+    }
+
     @Test fun validationChecksAllRepeatedSourceClips() {
         val conflicting = saved.copy(clips = saved.clips + VideoClip(10L, "saved", 20_000L))
         assertThrows(SavedSourceUnavailableException::class.java) {

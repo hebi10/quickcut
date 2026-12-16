@@ -3,7 +3,6 @@ package com.hebi.quickcut.batch
 import com.hebi.quickcut.ui.CutIcons
 import com.hebi.quickcut.ui.CutSizes
 import android.app.Activity
-import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -79,6 +78,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hebi.quickcut.editor.OriginalAction
 import com.hebi.quickcut.editor.TrimInput
 import com.hebi.quickcut.editor.OriginalActionStatus
+import com.hebi.quickcut.editor.SingleExportSnapshot
 import com.hebi.quickcut.editor.formatTime
 import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.media.ExportMode
@@ -107,7 +107,7 @@ fun BatchScreen(
     model: BatchViewModel,
     onSelectVideos: () -> Unit,
     onBack: () -> Unit,
-    onApproveOriginals: (List<String>, Uri, OriginalAction) -> Unit,
+    onApproveOriginals: suspend (List<String>, List<SingleExportSnapshot>, OriginalAction) -> Unit,
     onHelp: (String) -> Unit = {},
 ) {
     val palette = LocalCutPalette.current
@@ -117,8 +117,8 @@ fun BatchScreen(
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
     val canModifyQueue = canModifyBatchQueue(model.isRunning, model.isRecovering, model.isImporting)
-    var pendingOverview by remember { mutableStateOf<BatchExportOverview?>(null) }
-    var pendingRetry by remember { mutableStateOf(false) }
+    var pendingGeneration by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pendingRetry by rememberSaveable { mutableStateOf(false) }
     var inspecting by remember { mutableStateOf(false) }
     val helpEnabled = canModifyQueue && !inspecting
     var inspectionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -145,8 +145,12 @@ fun BatchScreen(
                         inspectedCount = done
                         inspectedTotal = total
                     }
-                    pendingOverview = checked
-                    pendingRetry = retry
+                    if (model.isReviewCurrent(checked, retry)) {
+                        pendingRetry = retry
+                        pendingGeneration = model.reviewGeneration
+                    } else {
+                        model.notifyUser("설정이나 파일이 변경됐습니다. 저장 방식을 다시 분석해 주세요.")
+                    }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -316,29 +320,33 @@ fun BatchScreen(
         )
     }
 
-    pendingOverview?.let { overview ->
-        LaunchedEffect(overview, model.reviewGeneration) {
-            if (!model.isReviewCurrent(overview, pendingRetry)) {
-                pendingOverview = null
+    pendingGeneration?.let { generation ->
+        val overview = model.overviewForReview(generation)
+        if (generation != model.reviewGeneration || overview == null || !model.isReviewCurrent(overview, pendingRetry)) {
+            LaunchedEffect(generation) {
+                pendingGeneration = null
                 model.notifyUser("설정이나 파일이 변경됐습니다. 저장 방식을 다시 분석해 주세요.")
             }
+            return@let
         }
         BatchReviewDialog(
             overview = overview,
             templateSummary = model.previewTemplate()?.let(BatchTimeInput::summary),
             originalAction = model.originalAction,
-            onDismiss = { pendingOverview = null },
+            onDismiss = { pendingGeneration = null },
             onSubmit = { choices ->
                 model.startReviewed(context, overview, pendingRetry, choices)
-                pendingOverview = null
+                pendingGeneration = null
             },
             onAutomatic = {
                 model.startReviewed(context, overview, pendingRetry, ExportMode.ALLOW_REENCODE)
-                pendingOverview = null
+                pendingGeneration = null
             },
             onRecommended = {
-                model.startReviewed(context, overview, pendingRetry, ExportMode.FAST_ONLY, true)
-                pendingOverview = null
+                val adjust = BatchExportChoicePolicy.fastChoices(overview.reviewedFiles)
+                    .containsValue(BatchExportChoice.RECOMMENDED)
+                model.startReviewed(context, overview, pendingRetry, ExportMode.FAST_ONLY, adjust)
+                pendingGeneration = null
             },
         )
     }
@@ -381,12 +389,21 @@ fun BatchScreen(
     LaunchedEffect(model.originalStatus, lifecycleState) {
         if (model.originalStatus == OriginalActionStatus.READY &&
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            val output = model.savedOutputForConfirmation
-            if (output == null) {
-                model.originalApprovalUnsupported("저장 결과가 없어 삭제하지 않았습니다.")
-            } else {
+            val sources = model.originalCandidates
+            val outputs = model.outputsForConfirmation
+            if (sources.isEmpty() || outputs.size != sources.size) {
+                model.originalApprovalUnsupported("저장 결과를 확인할 수 없어 원본을 유지했습니다.")
+                return@LaunchedEffect
+            }
+            try {
+                onApproveOriginals(sources, outputs, model.performedOriginalAction)
                 model.launchingOriginalApproval()
-                onApproveOriginals(model.originalCandidates, output, model.performedOriginalAction)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: UnsupportedOperationException) {
+                model.originalApprovalUnsupported(error.message ?: "원본 처리를 지원하지 않아 원본을 유지했습니다.")
+            } catch (_: Exception) {
+                model.originalApprovalUnsupported("저장본 또는 원본 처리 권한을 확인할 수 없어 원본을 유지했습니다.")
             }
         }
     }
@@ -894,7 +911,7 @@ private fun BatchActions(
                     enabled = disabledReason == null,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("batch-save"),
                     shape = CutShape,
-                ) { Text("일괄 저장") }
+                ) { Text(if (preview?.ready == 0 && preview.unavailable > 0) "제외 사유 확인" else "일괄 저장") }
                 disabledReason?.let { reason ->
                     Text(reason, color = palette.secondaryText,
                         style = MaterialTheme.typography.bodySmall,

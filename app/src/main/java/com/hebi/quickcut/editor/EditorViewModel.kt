@@ -20,6 +20,8 @@ import com.hebi.quickcut.media.ExportAssessment
 import com.hebi.quickcut.media.ExportInputPreflight
 import com.hebi.quickcut.media.ExportMode
 import com.hebi.quickcut.media.ExportPlanner
+import com.hebi.quickcut.media.ExportSpaceItem
+import com.hebi.quickcut.media.ExportStorage
 import com.hebi.quickcut.media.ExportQualityInspector
 import com.hebi.quickcut.media.FastCutSuggestion
 import com.hebi.quickcut.media.ExportQualitySettings
@@ -45,6 +47,11 @@ enum class QuickCutPage {
     PICKER, IMPORTING, EDITOR, EXPORTING, COMPLETED,
 }
 
+internal sealed interface PickerOpenRequest {
+    class Project(val id: String) : PickerOpenRequest
+    class Videos(val uris: List<Uri>, val quickDefaults: QuickTrimSettings? = null) : PickerOpenRequest
+}
+
 internal data class EditorExportReview(
     val assessment: ExportAssessment,
     val timeline: EditTimeline,
@@ -54,6 +61,7 @@ internal data class EditorExportReview(
     val retryingFastExport: Boolean = false,
     val autoStart: Boolean = false,
     val autoSuggestion: FastCutSuggestion? = null,
+    val suggestionSpace: Map<FastCutSuggestion, ExportSpaceItem> = emptyMap(),
 )
 
 private const val PROJECT_INDEX_PROTECTED =
@@ -99,6 +107,47 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         return null
     }
 
+    internal var pendingDraftReplacement by mutableStateOf<PickerOpenRequest?>(null)
+        private set
+
+    internal fun requestOpenFromPicker(context: Context, request: PickerOpenRequest) {
+        if (page != QuickCutPage.PICKER || isRecoveringExport || hasUnresolvedExport ||
+            pendingDraftReplacement != null) return
+        val draft = try {
+            sessionStore.load()
+        } catch (_: EditorSessionReadException) {
+            unreadableSession = true
+            hasRestorableSession = true
+            restoreRecoveryNotice = SESSION_RECORD_PROTECTED
+            return
+        }
+        if (draft?.needsReplacementConfirmation(projectStore::load) == true) {
+            pendingDraftReplacement = request
+            return
+        }
+        openFromPicker(context, request)
+    }
+
+    internal fun dismissDraftReplacement() { pendingDraftReplacement = null }
+
+    internal fun confirmDraftReplacement(context: Context, request: PickerOpenRequest) {
+        if (pendingDraftReplacement !== request) return
+        pendingDraftReplacement = null
+        openFromPicker(context, request)
+    }
+
+    private fun openFromPicker(context: Context, request: PickerOpenRequest) {
+        if (page != QuickCutPage.PICKER || isRecoveringExport || hasUnresolvedExport) return
+        // Do not clear the recovery record. Only a successful load may replace it.
+        when (request) {
+            is PickerOpenRequest.Project -> openProject(context, request.id)
+            is PickerOpenRequest.Videos -> {
+                changeQuickMode(request.quickDefaults != null)
+                importVideos(context, request.uris, quickDefaults = request.quickDefaults)
+            }
+        }
+    }
+
     fun openProject(context: Context, id: String) {
         if (unreadableSession) {
             restoreRecoveryNotice = SESSION_RECORD_PROTECTED
@@ -140,6 +189,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var hasUnresolvedExport by mutableStateOf(isRecoveringExport)
         private set
     var exportRecoveryNotice by mutableStateOf<String?>(null)
+        private set
+    var canSetAsideFirstWrite by mutableStateOf(false)
         private set
     var isTrimInputValid by mutableStateOf(true)
         private set
@@ -447,6 +498,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var originalsFromSavedTimeline by mutableStateOf<List<String>>(emptyList())
         private set
+    internal var originalApprovalOutput: SingleExportSnapshot? = null
+        private set
 
     private var nextId = 1L
     private var exportJob: Job? = null
@@ -468,12 +521,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         launchExportRecovery()
     }
 
-    private fun launchExportRecovery() {
+    fun setAsideFirstWrite() {
+        if (!canSetAsideFirstWrite || !hasUnresolvedExport || activeExportRecord?.outputUri != null ||
+            isRecoveringExport || exportJob != null || ExportWorkMonitor.isRunning) return
+        launchExportRecovery(setAside = true)
+    }
+
+    private fun launchExportRecovery(setAside: Boolean = false) {
         isRecoveringExport = true
+        canSetAsideFirstWrite = false
         sessionSaveJob?.cancel()
         viewModelScope.launch {
             try {
+                val preserved = setAside && withContext(Dispatchers.IO) {
+                    runCatching { exportStore.setAsideFirstWrite() }.isSuccess
+                }
                 recoverExportRecord()
+                if (preserved && !hasUnresolvedExport && page != QuickCutPage.COMPLETED) {
+                    exportRecoveryNotice = "중단된 첫 기록을 따로 보관했습니다. 원본과 편집 내용은 유지됩니다. 편집을 확인한 뒤 다시 저장해 주세요."
+                }
             } finally {
                 isRecoveringExport = false
             }
@@ -482,14 +548,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private suspend fun recoverExportRecord(showSuccessNotice: Boolean = true) {
         val result = withContext(Dispatchers.IO) {
-            try {
-                // A callback may have failed to persist its new URI. Retain that
-                // in-memory handle before attempting recovery or permitting retry.
-                activeExportRecord?.let(exportStore::save)
-                SingleExportRecovery(exportStore, MediaStoreSingleExportAccess(getApplication())).recover()
-            } catch (_: Exception) {
-                SingleExportRecoveryResult.Blocked("이전 저장 기록을 확인하지 못했습니다. 저장 공간과 파일 접근을 확인한 뒤 다시 확인해 주세요.")
-            }
+            SingleExportRecovery(exportStore, MediaStoreSingleExportAccess(getApplication())).recover(activeExportRecord)
         }
         when (result) {
             is SingleExportRecoveryResult.Published -> {
@@ -503,6 +562,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
             is SingleExportRecoveryResult.Blocked -> {
                 hasUnresolvedExport = true
+                canSetAsideFirstWrite = activeExportRecord?.outputUri == null &&
+                    withContext(Dispatchers.IO) { exportStore.canSetAsideFirstWrite() }
                 exportRecoveryNotice = result.message
             }
             SingleExportRecoveryResult.NothingToRecover, SingleExportRecoveryResult.RetryAllowed -> {
@@ -751,7 +812,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun trimClip(id: Long, startMs: Long, endMs: Long) {
         if (isRecoveringExport || hasUnresolvedExport) return
         if (timeline.clipAt(id) == null) return
-        val edited = runCatching { timeline.updateRange(id, startMs, endMs) }.getOrNull() ?: return
+        val edited = runCatching {
+            timeline.updateRange(id, startMs, endMs, gestureStart = activeTrim?.timeline ?: timeline)
+        }.getOrNull() ?: return
         if (edited == timeline) return
         needsReencodeConsent = false
         if (activeTrim == null) recordChange()
@@ -890,7 +953,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     if (page == QuickCutPage.EDITOR && timeline == requested) reportError(message)
                     return@launch
                 }
-                val assessment = if (quality.isAutomatic) {
+                val initial = if (quality.isAutomatic) {
                     ExportPlanner.analyze(app, requested, dateMode,
                         onProgress = { inspectionProgress = it })
                 } else {
@@ -898,9 +961,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     val plan = evaluation.plan ?: error(
                         evaluation.error ?: "내보내기 설정을 확인할 수 없습니다."
                     )
-                    ExportAssessment(false, "선택한 출력: ${plan.detail}\n" +
-                        "선택한 화질을 적용하기 위해 영상을 재인코딩합니다.")
+                    withContext(Dispatchers.IO) {
+                        val estimate = ExportStorage.estimateOutputBytes(app, requested, directWrite = false)
+                        val bytes = plan.storageEstimate(estimate)
+                        val space = ExportStorage.review(app, bytes, directWrite = false)
+                        ExportAssessment(false, "선택한 출력: ${plan.detail}\n" +
+                            "선택한 화질을 적용하기 위해 영상을 재인코딩합니다.\n" + space.explanation,
+                            estimatedOutputBytes = bytes, spaceShortage = space.shortage)
+                    }
                 }
+                val alternatives = listOfNotNull(initial.suggestion, initial.lessTrimSuggestion)
+                    .mapNotNull { option ->
+                        ExportPlanner.reviewAlternativeSpace(app, option)?.let { option to it }
+                    }.toMap()
+                val assessment = initial.withAvailableSuggestions(alternatives.keys)
                 if (assessment.spaceShortage && assessment.suggestion == null && assessment.lessTrimSuggestion == null) {
                     val message = "현재 예상 저장 공간이 부족합니다. 공간을 확보한 뒤 다시 분석해 주세요."
                     failure = java.io.IOException(message)
@@ -922,6 +996,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     assessment, requested, originalAction, dateMode, quality,
                     autoStart = (assessment.fastAvailable && !needsReencodeConsent) || nearby != null,
                     autoSuggestion = nearby,
+                    suggestionSpace = alternatives,
                 )
             } catch (cancelled: CancellationException) {
                 status = "취소"
@@ -956,10 +1031,42 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         mode: ExportMode,
         suggestion: FastCutSuggestion? = null,
     ) {
-        if (exportReview !== review || !canStartExport || timeline != review.timeline) return
-        if (suggestion != null && !applyFastCutSuggestion(suggestion)) return
+        if (exportReview !== review || inspectingExport || !canStartExport ||
+            timeline != review.timeline || !review.assessment.allows(suggestion)) return
+        if (suggestion == null) {
+            dismissExportReview()
+            startExport(context, review.originalAction, review.dateMode, mode, review.outputQuality)
+            return
+        }
+        // While the user reviewed the preview another app may have filled the
+        // volume. Recheck before changing the timeline or recording an undo step.
+        val item = review.suggestionSpace[suggestion] ?: return
         dismissExportReview()
-        startExport(context, review.originalAction, review.dateMode, mode, review.outputQuality)
+        inspectionProgress = null
+        inspectingExport = true
+        inspectionJob = viewModelScope.launch {
+            val space = try {
+                withContext(Dispatchers.IO) {
+                    ExportStorage.review(context.applicationContext, item.outputBytes, item.directWrite)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                reportError("저장 공간을 확인하지 못했습니다. 다시 시도해 주세요.")
+                return@launch
+            } finally {
+                inspectingExport = false
+                inspectionJob = null
+            }
+            if (timeline != review.timeline || !canStartExport) return@launch
+            if (space.shortage) {
+                reportError("추천 구간을 저장할 공간이 부족합니다. 편집 구간은 변경하지 않았습니다.")
+                return@launch
+            }
+            if (applyFastCutSuggestion(suggestion)) {
+                startExport(context, review.originalAction, review.dateMode, mode, review.outputQuality)
+            }
+        }
     }
 
     internal fun dismissExportReview() { exportReview = null }
@@ -1011,6 +1118,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         activeExportRecord = null
         originalActionStatus = OriginalActionStatus.NONE
         originalsFromSavedTimeline = emptyList()
+        originalApprovalOutput = null
         page = QuickCutPage.EXPORTING
         isFinalizing = false
         progressPercent = null
@@ -1103,6 +1211,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun finishExport(uri: Uri, sources: List<String>) {
         completedUri = uri
         originalsFromSavedTimeline = if (originalAction == OriginalAction.KEEP) emptyList() else sources
+        originalApprovalOutput = activeExportRecord?.takeIf {
+            originalsFromSavedTimeline.isNotEmpty() && it.outputUri == uri.toString()
+        }
         originalActionStatus = if (originalAction == OriginalAction.KEEP) OriginalActionStatus.NONE
             else OriginalActionStatus.READY
         page = QuickCutPage.COMPLETED
@@ -1126,6 +1237,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             hasUnresolvedExport = false
         } catch (_: Exception) {
             hasUnresolvedExport = true
+            originalAction = OriginalAction.KEEP
+            originalsFromSavedTimeline = emptyList()
+            originalActionStatus = OriginalActionStatus.NONE
             exportRecoveryNotice = "영상은 저장됐지만 완료 기록을 정리하지 못했습니다. 저장 공간을 확인한 뒤 다시 확인해 주세요."
         }
     }
@@ -1144,7 +1258,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun retryOriginalApproval() {
-        if (page == QuickCutPage.COMPLETED &&
+        if (!hasUnresolvedExport && page == QuickCutPage.COMPLETED &&
             originalAction != OriginalAction.KEEP &&
             originalActionStatus in listOf(
                 OriginalActionStatus.READY,
@@ -1224,6 +1338,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         savedDateMode = SaveDateMode.CURRENT
         originalActionStatus = OriginalActionStatus.NONE
         originalsFromSavedTimeline = emptyList()
+        originalApprovalOutput = null
         errorMessage = null
         exportRecoveryNotice = null
         dismissRestoreNotice()

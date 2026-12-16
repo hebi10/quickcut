@@ -68,16 +68,20 @@ data class EditTimeline(val clips: List<VideoClip> = emptyList()) {
 
     fun append(items: List<VideoClip>): EditTimeline = copy(clips = clips + items)
 
-    fun updateRange(id: Long, startMs: Long, endMs: Long): EditTimeline {
-        val clip = clips.first { it.id == id }
+    fun updateRange(
+        id: Long, startMs: Long, endMs: Long, gestureStart: EditTimeline = this,
+    ): EditTimeline {
+        val current = clips.first { it.id == id }
+        // An intermediate, narrower preview may have clipped fades or removed entire captions.
+        val clip = if (gestureStart === this) current else gestureStart.clips.first { it.id == id }
+        require(clip.uri == current.uri && clip.sourceDurationMs == current.sourceDurationMs)
         require(startMs >= 0 && endMs <= clip.sourceDurationMs && endMs - startMs >= MIN_CLIP_MS)
-        return copy(clips = clips.map {
-            if (it.id == id) it.copy(startMs = startMs, endMs = endMs,
-                preciseRange = null, audio = it.audio.bounded(endMs - startMs),
-                textLayers = TextLayerPolicy.reframe(
-                    it.textLayers, startMs - it.startMs, endMs - startMs,
-                )) else it
-        })
+        val trimmed = if (startMs == clip.startMs && endMs == clip.endMs) clip else clip.copy(
+            startMs = startMs, endMs = endMs, preciseRange = null,
+            audio = clip.audio.bounded(endMs - startMs),
+            textLayers = TextLayerPolicy.reframe(clip.textLayers, startMs - clip.startMs, endMs - startMs),
+        )
+        return copy(clips = clips.map { if (it.id == id) trimmed else it })
     }
 
     fun split(id: Long, offsetMs: Long, newId: Long): EditTimeline {

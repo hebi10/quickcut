@@ -7,6 +7,9 @@ on:
       - "app/src/main/java/com/hebi/quickcut/batch/BatchScreen.kt"
       - "app/src/main/java/com/hebi/quickcut/batch/BatchLayoutPolicy.kt"
       - "app/src/main/java/com/hebi/quickcut/segments/ExtractionScreen.kt"
+      - "app/src/main/java/com/hebi/quickcut/segments/ExtractionPlanner.kt"
+      - "app/src/main/java/com/hebi/quickcut/media/OutputFileName.kt"
+      - "app/src/androidTest/java/com/hebi/quickcut/segments/Stage14MultiSegmentExportInstrumentedTest.kt"
       - "app/src/androidTest/java/com/hebi/quickcut/ui/Stage14ExtractionScreensInstrumentedTest.kt"
       - "app/src/androidTest/java/com/hebi/quickcut/ui/EditorDesignInstrumentedTest.kt"
       - "app/src/androidTest/java/com/hebi/quickcut/batch/BatchRecoveryUiInstrumentedTest.kt"
@@ -115,7 +118,7 @@ jobs:
           disable-animations: true
           script: >-
             gradle --no-daemon :app:connectedDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.ui.EditorDesignInstrumentedTest#largeFontBatchKeepsSelectionAndSaveReasonReachable,com.hebi.quickcut.ui.EditorDesignInstrumentedTest#extraLargeFontBatchKeepsInputsAndSaveReasonReachable,com.hebi.quickcut.batch.BatchRecoveryUiInstrumentedTest#emptyCorruptJournalShowsPersistentRecoveryActionAndBlocksStart,com.hebi.quickcut.batch.BatchScreenInstrumentedTest#modalSupportsMultipleTemplatesAndRemovingAnUnselectedRowPreservesDraft,com.hebi.quickcut.ui.TrimInputInstrumentedTest#acceptedRecommendationUsesRealEditorAndExporterWithoutChangingQuickDefaults,com.hebi.quickcut.ui.Stage14ExtractionScreensInstrumentedTest
+            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.ui.EditorDesignInstrumentedTest#largeFontBatchKeepsSelectionAndSaveReasonReachable,com.hebi.quickcut.ui.EditorDesignInstrumentedTest#extraLargeFontBatchKeepsInputsAndSaveReasonReachable,com.hebi.quickcut.batch.BatchRecoveryUiInstrumentedTest#emptyCorruptJournalShowsPersistentRecoveryActionAndBlocksStart,com.hebi.quickcut.batch.BatchScreenInstrumentedTest#modalSupportsMultipleTemplatesAndRemovingAnUnselectedRowPreservesDraft,com.hebi.quickcut.ui.TrimInputInstrumentedTest#acceptedRecommendationUsesRealEditorAndExporterWithoutChangingQuickDefaults,com.hebi.quickcut.ui.Stage14ExtractionScreensInstrumentedTest,com.hebi.quickcut.segments.Stage14MultiSegmentExportInstrumentedTest
       - name: Keep focused UI test XML
         if: always()
         uses: actions/upload-artifact@v4

@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import com.hebi.quickcut.export.ExportWorkMonitor
 import com.hebi.quickcut.editor.OriginalAction
 import com.hebi.quickcut.editor.OriginalActionStatus
+import com.hebi.quickcut.editor.SingleExportSnapshot
 import com.hebi.quickcut.media.MediaReader
 import com.hebi.quickcut.media.MediaOperationDiagnostics
 import com.hebi.quickcut.media.OriginalMediaDates
@@ -31,8 +32,6 @@ import com.hebi.quickcut.media.ExportMode
 import com.hebi.quickcut.media.ExportSpaceItem
 import com.hebi.quickcut.media.ExportStage
 import com.hebi.quickcut.media.ExportStorage
-import com.hebi.quickcut.media.FastCutSuggestion
-import com.hebi.quickcut.media.FastMp4Trimmer
 import com.hebi.quickcut.media.ExportReport
 import com.hebi.quickcut.media.ExportDiagnostics
 import com.hebi.quickcut.media.ReencodeRequiredException
@@ -75,6 +74,11 @@ data class BatchFile(
     val edgeTrim: BatchEdgeTrim? = null,
 )
 
+internal class BatchReviewSelection(files: List<BatchReviewedFile>) {
+    val choices = mutableStateOf(BatchExportChoicePolicy.defaults(files))
+    val method = mutableStateOf(BatchReviewMethod.FILES)
+}
+
 data class BatchExportOverview(
     val ready: Int,
     val fast: Int,
@@ -88,8 +92,12 @@ data class BatchExportOverview(
     val storageWarning: String? = null,
     val datedCopyStorageAdvisory: Boolean = false,
 ) {
+    // Only the ViewModel's live review survives rotation. A new analysis (even a copy with
+    // identical files) must never inherit approval choices from Android's saved-state registry.
+    internal val selection = BatchReviewSelection(reviewedFiles)
+
     val adjustedFast: Int get() = if (reviewedFiles.isEmpty()) fast + adjustments.size
-        else reviewedFiles.count { !it.reencodeRequired && (it.fastAvailable || it.canRecommend) }
+        else BatchExportChoicePolicy.fastChoices(reviewedFiles).values.count { it != BatchExportChoice.SKIP }
     val adjustedSkips: Int get() = if (reviewedFiles.isEmpty()) skipped + needsEncoding - adjustments.size
         else reviewedFiles.size - adjustedFast
 }
@@ -235,7 +243,7 @@ class BatchViewModel internal constructor(
                         onProgress = onFileProgress, deepCopyReview = targets.size <= 4)
                     val suggestion = assessment.suggestion?.takeIf { it.applyTo(plan.timeline) != null }
                     val alternativeSpace = if (assessment.spaceShortage && suggestion != null) {
-                        reviewAlternativeSpace(context, suggestion)
+                        ExportPlanner.reviewAlternativeSpace(context, suggestion)
                     } else null
                     if (assessment.spaceShortage && alternativeSpace == null) {
                         skip(file, "현재 예상 저장 공간이 부족합니다. 공간을 확보한 뒤 다시 분석해 주세요.")
@@ -288,17 +296,6 @@ class BatchViewModel internal constructor(
         return overview
     }
 
-    private suspend fun reviewAlternativeSpace(
-        context: Context,
-        suggestion: FastCutSuggestion,
-    ): ExportSpaceItem? = withContext(Dispatchers.IO) {
-        val timeline = suggestion.adjusted
-        val clip = timeline.clips.singleOrNull()
-        val direct = clip != null && FastMp4Trimmer.prepare(context, clip) != null
-        val bytes = ExportStorage.estimateOutputBytes(context, timeline, direct)
-        ExportSpaceItem(bytes, direct).takeUnless { ExportStorage.review(context, bytes, direct).shortage }
-    }
-
     private fun batchInputFailureMessage(failure: ExportInputFailure, clipCount: Int): String {
         val reselect = "설정으로 돌아가 목록에서 해당 항목을 뺀 뒤 같은 원본을 다시 선택해 주세요."
         return when (failure.issue) {
@@ -307,6 +304,9 @@ class BatchViewModel internal constructor(
             else -> failure.message(clipCount)
         }
     }
+
+    internal fun overviewForReview(generation: Long): BatchExportOverview? =
+        pendingReview?.takeIf { it.generation == generation }?.overview
 
     fun isReviewCurrent(overview: BatchExportOverview, retryOnly: Boolean): Boolean {
         val review = pendingReview
@@ -514,10 +514,19 @@ class BatchViewModel internal constructor(
         else sourceUrisSavedThisRun.distinct().filter { candidate ->
             files.any { it.uri == candidate && it.status == BatchFileStatus.SAVED }
         }
-    val savedOutputForConfirmation: Uri?
-        get() = files.firstOrNull {
-            it.status == BatchFileStatus.SAVED && it.uri in originalCandidates
-        }?.savedOutputUri?.let(Uri::parse)
+    internal val outputsForConfirmation: List<SingleExportSnapshot>
+        get() {
+            val saved = files.associateBy { it.uri }
+            return originalCandidates.map { source ->
+                val row = saved[source] ?: return emptyList()
+                SingleExportSnapshot(
+                    row.savedOutputUri ?: return emptyList(),
+                    row.outputExpectedDurationMs ?: return emptyList(),
+                    row.outputExpectedAudio ?: return emptyList(),
+                    row.outputExpectedDateMs,
+                )
+            }
+        }
 
     fun loadTemplates(context: Context) {
         if (stored) return

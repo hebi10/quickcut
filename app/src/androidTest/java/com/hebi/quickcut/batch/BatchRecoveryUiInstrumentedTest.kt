@@ -85,6 +85,10 @@ class BatchRecoveryUiInstrumentedTest {
             }
             compose.waitUntil(30_000L) { !vm.isImporting && vm.files.size == 1 }
             compose.runOnIdle { check(vm.files.single().durationMs > 0) }
+            compose.runOnIdle { vm.draftLeadingSeconds = "7200" }
+            compose.onNodeWithTag("batch-save-summary").assertTextContains("예상 저장 0개", substring = true)
+            compose.onNodeWithTag("batch-save").assertTextContains("제외 사유 확인")
+            compose.runOnIdle { vm.draftLeadingSeconds = "1" }
             check(source.renameTo(moved))
             compose.onNodeWithText("일괄 저장").performScrollTo().performClick()
             compose.waitUntil(30_000L) {

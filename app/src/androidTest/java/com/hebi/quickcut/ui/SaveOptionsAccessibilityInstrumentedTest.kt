@@ -2,6 +2,7 @@ package com.hebi.quickcut.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -21,8 +22,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.hebi.quickcut.editor.OriginalAction
+import com.hebi.quickcut.media.ExportFrameRate
+import com.hebi.quickcut.media.ExportQualityLevel
+import com.hebi.quickcut.media.ExportQualitySettings
+import com.hebi.quickcut.media.ExportResolution
 import com.hebi.quickcut.media.SaveDateMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Rule
 import org.junit.Test
 
@@ -49,10 +55,18 @@ class SaveOptionsAccessibilityInstrumentedTest {
 
     @Test fun destructiveSelectionCanWaitForConfirmationBeforeChangingCurrentValue() {
         var requested: OriginalAction? = null
+        val visible = mutableStateOf(true)
+        val custom = ExportQualitySettings(ExportResolution.HD_720, ExportFrameRate.FPS_30, ExportQualityLevel.HIGH)
+        lateinit var editor: SaveOptionState
         compose.setContent {
             QuickCutTheme {
-                SaveOptionsDialog(OriginalAction.KEEP, { requested = it }, SaveDateMode.ORIGINAL,
-                    {}, true, {}, {})
+                val holder = rememberSaveableStateHolder()
+                if (visible.value) holder.SaveableStateProvider("save-options") {
+                    editor = rememberSaveOptionState(SaveDateMode.ORIGINAL)
+                    SaveOptionsDialog(OriginalAction.KEEP, { requested = it }, editor.draftDate,
+                        { editor.draftDate = it }, true, {}, {}, outputQuality = editor.draftQuality,
+                        onOutputQualityChange = { editor.draftQuality = it })
+                }
             }
         }
         compose.onNodeWithContentDescription("저장 완료 후 원본 동영상 처리: 원본 유지 (기본값)")
@@ -60,6 +74,27 @@ class SaveOptionsAccessibilityInstrumentedTest {
         compose.onNodeWithText("원본 영구 삭제").performClick()
         compose.runOnIdle { assertEquals(OriginalAction.DELETE, requested) }
         compose.onNodeWithContentDescription("저장 완료 후 원본 동영상 처리: 원본 유지 (기본값)").assertIsDisplayed()
+        compose.runOnIdle {
+            editor.draftDate = SaveDateMode.CURRENT
+            editor.draftQuality = custom
+        }
+        val previous = compose.runOnIdle { editor }
+        compose.runOnIdle { visible.value = false }
+        compose.onNodeWithContentDescription("저장 완료 후 원본 동영상 처리: 원본 유지 (기본값)").assertDoesNotExist()
+        compose.runOnIdle { visible.value = true }
+        compose.runOnIdle {
+            assertNotSame(previous, editor)
+            assertEquals(custom, editor.draftQuality)
+            assertEquals(SaveDateMode.CURRENT, editor.draftDate)
+            assertEquals(ExportQualitySettings(), editor.quality)
+            editor.confirm()
+            editor.draftQuality = ExportQualitySettings()
+            editor.begin(SaveDateMode.CURRENT)
+            assertEquals(custom, editor.draftQuality)
+            editor.resetQuality()
+            assertEquals(ExportQualitySettings(), editor.quality)
+            assertEquals(ExportQualitySettings(), editor.draftQuality)
+        }
     }
 
     @Test fun dropdownSupportsNarrowLargeFontDisabledItemsAndClickableAnchorTag() {

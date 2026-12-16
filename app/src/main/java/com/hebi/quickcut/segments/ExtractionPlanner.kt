@@ -3,6 +3,7 @@ package com.hebi.quickcut.segments
 import com.hebi.quickcut.editor.EditTimeline
 import com.hebi.quickcut.editor.TrimInput
 import com.hebi.quickcut.editor.VideoClip
+import com.hebi.quickcut.media.videoNameStem
 
 data class ExtractionRange(
     val id: Long,
@@ -10,10 +11,16 @@ data class ExtractionRange(
     val endMs: Long,
 ) {
     val durationMs: Long get() = endMs - startMs
+
+    internal fun matchesInput(start: String, end: String): Boolean =
+        TrimInput.millisValue(start) == startMs && TrimInput.millisValue(end) == endMs
 }
 
 object ExtractionPlanner {
     const val MAX_SEGMENTS = 30
+
+    internal fun fastSelectionIds(reviewedFast: Map<Long, Boolean>, suggestedIds: Set<Long>): Set<Long> =
+        reviewedFast.filter { (id, fast) -> fast || id in suggestedIds }.keys
 
     fun isValid(range: ExtractionRange, sourceDurationMs: Long): Boolean =
         sourceDurationMs >= TrimInput.MIN_DURATION_MS &&
@@ -61,9 +68,7 @@ object ExtractionPlanner {
 
     fun outputName(originalName: String, ordinal: Int): String {
         require(ordinal > 0)
-        val base = originalName.substringBeforeLast('.')
-            .replace(Regex("[^\\p{L}\\p{N}._-]+"), "_").trim('_', '.', ' ').take(30)
-            .ifEmpty { "QuickCut" }
+        val base = videoNameStem(originalName, limit = 30).ifEmpty { "QuickCut" }
         return "${base}_구간${ordinal.toString().padStart(2, '0')}"
     }
 }

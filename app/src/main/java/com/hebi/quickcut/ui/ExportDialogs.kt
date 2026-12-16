@@ -299,7 +299,7 @@ internal fun ExportModeDialog(
         confirmButton = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = onAllowReencode, enabled = canSave,
+                    onClick = onAllowReencode, enabled = canSave && assessment.allows(null),
                     modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton), shape = CutShape,
                 ) { Text("정확한 위치로 자동 저장") }
                 if (onSuggestedCut != null) {

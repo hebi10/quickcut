@@ -125,7 +125,20 @@ class ProjectStoreInstrumentedTest {
             val model = withContext(Dispatchers.Main) {
                 EditorViewModel(app).also {
                     models.put("first", it)
-                    it.openProject(context, id)
+                    val videos = PickerOpenRequest.Videos(listOf(uri))
+                    it.requestOpenFromPicker(context, videos)
+                    assertEquals(QuickCutPage.PICKER, it.page)
+                    assertEquals(videos, it.pendingDraftReplacement)
+                    it.dismissDraftReplacement()
+                    assertNull(it.pendingDraftReplacement)
+                    assertEquals(b, sessions.load())
+                    val project = PickerOpenRequest.Project(id)
+                    it.requestOpenFromPicker(context, project)
+                    assertEquals(project, it.pendingDraftReplacement)
+                    it.confirmDraftReplacement(context, videos)
+                    assertEquals(QuickCutPage.PICKER, it.page)
+                    it.confirmDraftReplacement(context, project)
+                    assertNull(it.pendingDraftReplacement)
                 }
             }
             waitForImport(model)
@@ -155,7 +168,9 @@ class ProjectStoreInstrumentedTest {
             val restarted = withContext(Dispatchers.Main) {
                 EditorViewModel(app).also {
                     models.put("restarted", it)
-                    it.openProject(context, id)
+                    // B now has a matching named copy, so opening A needs no replacement prompt.
+                    it.requestOpenFromPicker(context, PickerOpenRequest.Project(id))
+                    assertNull(it.pendingDraftReplacement)
                 }
             }
             waitForImport(restarted)
@@ -164,6 +179,20 @@ class ProjectStoreInstrumentedTest {
             assertEquals(id, restarted.activeProjectId)
             assertTrue(checkNotNull(projects.load(id)).timeline.clips.single().muted)
             assertFalse(checkNotNull(projects.load(other)).timeline.clips.single().muted)
+            withContext(Dispatchers.Main) {
+                val caption = TextLayer(1L, "자막", 500L, 900L)
+                restarted.applyTextLayers(clip.id, listOf(caption))
+                val beforeTrim = restarted.timeline
+                restarted.beginTrim()
+                restarted.trimSelected(0L, 300L)
+                assertTrue(restarted.selectedClip!!.textLayers.isEmpty())
+                restarted.trimSelected(0L, 1_000L)
+                restarted.finishTrim()
+                assertEquals(listOf(caption), restarted.selectedClip!!.textLayers)
+                assertEquals(1_000L, restarted.selectedClip!!.endMs)
+                restarted.undo()
+                assertEquals(beforeTrim, restarted.timeline)
+            }
         } finally {
             withContext(Dispatchers.Main) { models.clear() }
             created.forEach { projects.delete(it) }

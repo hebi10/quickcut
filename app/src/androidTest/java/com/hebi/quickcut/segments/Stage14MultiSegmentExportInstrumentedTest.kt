@@ -1,6 +1,7 @@
 package com.hebi.quickcut.segments
 
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.quickcut.media.ExportMode
@@ -45,9 +46,16 @@ class Stage14MultiSegmentExportInstrumentedTest {
                     onProgress = {},
                     onFinalizing = {},
                     exportMode = ExportMode.ALLOW_REENCODE,
-                    outputBaseName = ExtractionPlanner.outputName("three_ranges.mp4", index + 1),
+                    outputBaseName = ExtractionPlanner.outputName("trip.2026.mp4", index + 1),
                 )
                 outputs += output
+                val name = context.contentResolver.query(output,
+                    arrayOf(MediaStore.Video.Media.DISPLAY_NAME), null, null, null)!!.use {
+                    assertTrue(it.moveToFirst())
+                    it.getString(0)
+                }
+                assertTrue(name, name.startsWith("trip.2026_구간0${index + 1}_QuickCut_"))
+                assertTrue(name.endsWith(".mp4"))
                 val verified = MediaReader.validateExport(
                     context, output, range.durationMs, metadata.hasAudio
                 )

@@ -192,7 +192,7 @@ elif [[ "${QUICKCUT_EMULATOR_API:-}" == 35 ]]; then
       "$@"
     if [[ "$last_status" -ne 0 ]]; then
       timeout --kill-after=2s 15s adb logcat -d -t 1000 -v threadtime \
-        -s QuickCutExport:I TestRunner:I MediaCodec:W CCodec:W AndroidRuntime:E \
+        -s QuickCutExport:I QuickCutApi29Probe:I TestRunner:I MediaCodec:W CCodec:W AndroidRuntime:E \
         > "quickcut-host-diagnostics/api35-$phase-failure.log" || true
       timeout --kill-after=2s 10s adb shell dumpsys window displays \
         > "quickcut-host-diagnostics/api35-$phase-windows.txt" || true

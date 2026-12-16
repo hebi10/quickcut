@@ -10,6 +10,13 @@ import org.junit.Test
 class ExportQualityPolicyTest {
     private val hd = SourceVideoSpec(1920, 1080, 60f)
 
+    @Test fun preflightAndEncodingUseTheLargerSizeWithHeadroomAndNoOverflow() {
+        val plan = ResolvedExportQuality(720, 1280, 720, 30, 2_000_000, 101L)
+        assertEquals(152L, plan.storageEstimate(100L))
+        assertEquals(250L, plan.storageEstimate(250L))
+        assertEquals(Long.MAX_VALUE, plan.copy(estimatedBytes = Long.MAX_VALUE).storageEstimate(1L))
+    }
+
     @Test fun automaticProfileIsExactlyTheLegacyExportPath() {
         val result = ExportQualityPolicy.evaluate(listOf(hd), 15_000, ExportQualitySettings())
         assertTrue(result.supported)

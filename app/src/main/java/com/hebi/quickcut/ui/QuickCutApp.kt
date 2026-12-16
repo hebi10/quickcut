@@ -474,18 +474,12 @@ fun QuickCutApp(
             )
             QuickCutPage.IMPORTING -> ImportingStatus(onCancel = model::cancelImport)
             QuickCutPage.EDITOR -> {
-                Column(Modifier.fillMaxSize()) {
-                    TextButton(
-                        onClick = {
-                            projectName = model.savedProjects
-                                .firstOrNull { it.id == model.activeProjectId }?.title
-                                ?: "새 프로젝트"
-                            projectSaveError = null
-                            showProjectSave = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                            .heightIn(min = CutSizes.touchTarget),
-                    ) { Text("편집 내용 저장") }
+                val saveProject = {
+                    projectName = model.savedProjects.firstOrNull { it.id == model.activeProjectId }?.title
+                        ?: "새 프로젝트"
+                    projectSaveError = null
+                    showProjectSave = true
+                }
                 if (model.quickMode && model.timeline.clips.size == 1) {
                     QuickTrimScreen(
                         model = model,
@@ -494,11 +488,13 @@ fun QuickCutApp(
                         onDetailedEdit = { model.changeQuickMode(false) },
                         onSave = { beginExportAfterReview() },
                         onSaveOptions = openSaveOptions,
+                        originalAction = selectedSaveAction,
                         onFastSave = {
                             model.inspectExport(OriginalAction.KEEP, selectedSaveDateMode,
                                 ExportQualitySettings(), allowNearby = true)
                         },
                         onHelp = showGuide,
+                        onSaveProject = saveProject,
                     )
                 } else {
                     EditorScreen(
@@ -506,8 +502,8 @@ fun QuickCutApp(
                         addVideos = { picker.launch(arrayOf("video/*")) },
                         save = openSaveOptions,
                         onHelp = showGuide,
+                        onSaveProject = saveProject,
                     )
-                }
                 }
             }
             QuickCutPage.EXPORTING -> CenterStatus(
@@ -1188,6 +1184,35 @@ internal fun CompletedScreen(
 
         Column(
             modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
+                .testTag("ui05b-completed-actions"),
+            verticalArrangement = Arrangement.spacedBy(CutSpacing.md),
+        ) {
+            Button(
+                onClick = onOpen,
+                enabled = videoUri != null,
+                modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
+                shape = CutShape,
+            ) {
+                Icon(CutIcons.Preview, contentDescription = null,
+                    modifier = Modifier.size(CutSizes.icon))
+                Spacer(Modifier.width(CutSpacing.sm))
+                Text("갤러리에서 열기", fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(
+                onClick = onShare,
+                enabled = videoUri != null,
+                modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
+                shape = CutShape,
+            ) {
+                Icon(CutIcons.Share, contentDescription = null,
+                    modifier = Modifier.size(CutSizes.icon))
+                Spacer(Modifier.width(CutSpacing.sm))
+                Text("영상 공유")
+            }
+        }
+
+        Column(
+            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
                 .background(palette.surface, CutPanelShape)
                 .border(1.dp, palette.border, CutPanelShape)
                 .padding(CutSpacing.lg)
@@ -1237,33 +1262,7 @@ internal fun CompletedScreen(
             }
         }
 
-        Column(
-            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
-                .testTag("ui05b-completed-actions"),
-            verticalArrangement = Arrangement.spacedBy(CutSpacing.md),
-        ) {
-            Button(
-                onClick = onOpen,
-                enabled = videoUri != null,
-                modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
-                shape = CutShape,
-            ) {
-                Icon(CutIcons.Preview, contentDescription = null,
-                    modifier = Modifier.size(CutSizes.icon))
-                Spacer(Modifier.width(CutSpacing.sm))
-                Text("갤러리에서 열기", fontWeight = FontWeight.SemiBold)
-            }
-            OutlinedButton(
-                onClick = onShare,
-                enabled = videoUri != null,
-                modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
-                shape = CutShape,
-            ) {
-                Icon(CutIcons.Share, contentDescription = null,
-                    modifier = Modifier.size(CutSizes.icon))
-                Spacer(Modifier.width(CutSpacing.sm))
-                Text("영상 공유")
-            }
+        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
             OutlinedButton(
                 onClick = onNew,
                 modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),

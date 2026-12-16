@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -63,24 +64,26 @@ internal fun ProjectCard(
     item: SavedProject,
     onOpen: (String) -> Unit,
     onDelete: (String) -> String?,
+    recent: Boolean = false,
 ) {
     val palette = LocalCutPalette.current
     var confirmDelete by remember(item.id) { mutableStateOf(false) }
     var deleteError by remember(item.id) { mutableStateOf<String?>(null) }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 96.dp)
+        Modifier.fillMaxWidth().heightIn(min = if (recent) 80.dp else 96.dp)
             .background(palette.surface, CutShape)
             .border(1.dp, palette.border, CutShape)
             .testTag("quickcut-project-card-" + item.id)
             .clickable { onOpen(item.id) }
-            .padding(CutSpacing.lg),
+            .padding(if (recent) CutSpacing.md else CutSpacing.lg),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(CutSpacing.md),
     ) {
         ClipThumbnail(
             item.thumbnailUri,
             item.thumbnailTimeMs,
-            Modifier.size(68.dp).background(palette.panel, CutShape),
+            Modifier.size(width = if (recent) 80.dp else 68.dp, height = if (recent) 56.dp else 68.dp)
+                .clip(CutShape),
         )
         Column(
             Modifier.weight(1f),
@@ -93,19 +96,20 @@ internal fun ProjectCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            val length = item.durationMs?.let(::formatTime)
+            val count = "${item.clipCount}개 클립"
+            val date = DateFormat.getDateInstance(DateFormat.SHORT).format(Date(item.modifiedAt))
+            if (!recent) {
+                Text(listOfNotNull(length, count).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+            }
             Text(
-                "${item.clipCount}개 클립",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.secondaryText,
-            )
-            Text(
-                "수정 " + DateFormat.getDateInstance(DateFormat.SHORT)
-                    .format(Date(item.modifiedAt)),
+                if (recent) "${length ?: count} · $date" else "수정 $date",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.secondaryText,
             )
         }
-        IconButton(
+        if (!recent) IconButton(
             onClick = { confirmDelete = true },
             modifier = Modifier.size(CutSizes.touchTarget),
         ) {

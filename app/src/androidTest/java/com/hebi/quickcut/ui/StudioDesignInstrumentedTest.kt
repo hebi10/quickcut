@@ -37,6 +37,7 @@ class StudioDesignInstrumentedTest {
         val events = mutableListOf<String>()
         showHome(320, 640, 1f, canRestore = true, events = events)
         composeRule.onNodeWithText("빠른 자르기 시작").assertIsDisplayed()
+        composeRule.onNodeWithText("이전 편집 이어서 진행").assertIsDisplayed()
         composeRule.onNodeWithText("전체 보기 >").assertIsDisplayed()
         composeRule.onNodeWithText("도구").performClick()
         composeRule.onNodeWithText("편집 도구").assertIsDisplayed()

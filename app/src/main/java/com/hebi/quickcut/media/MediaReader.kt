@@ -97,16 +97,19 @@ object MediaReader {
         }
     }
 
-    fun thumbnail(context: Context, uri: Uri, timeMs: Long): Bitmap? {
-        val snapped = timeMs.coerceAtLeast(0L) / 2_000L * 2_000L
-        val key = uri.toString() + ":" + snapped
+    fun thumbnail(context: Context, uri: Uri, timeMs: Long, exact: Boolean = false): Bitmap? {
+        val position = timeMs.coerceAtLeast(0L)
+        val snapped = if (exact) position else position / 2_000L * 2_000L
+        val option = if (exact) MediaMetadataRetriever.OPTION_CLOSEST
+            else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+        val key = "$uri:$option:$snapped"
         thumbnailCache.get(key)?.let { return it }
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(context, uri)
             retriever.getScaledFrameAtTime(
                 snapped * 1_000L,
-                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                option,
                 320,
                 180,
             )?.also { frame -> thumbnailCache.put(key, frame) }

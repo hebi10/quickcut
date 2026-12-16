@@ -13,6 +13,7 @@ import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.hebi.quickcut.editor.CropRegion
 import com.hebi.quickcut.editor.VideoClip
 import java.io.File
 import org.junit.After
@@ -54,12 +56,13 @@ class Stage16CropScreensInstrumentedTest {
         // Retain the same clip object across preview loads, click dispatch and
         // theme recomposition; only the Compose theme should be switched.
         val stableClip = clip()
+        val applied = mutableListOf<CropRegion?>()
         var theme by mutableStateOf(QuickCutThemeMode.LIGHT)
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, 640.dp))) {
                 QuickCutTheme(modeOverride = theme) {
                     Ui07aAppSafeSurface {
-                        CropEditorScreen(stableClip, onApply = {}, onCancel = {})
+                        CropEditorScreen(stableClip, onApply = { applied.add(it) }, onCancel = {})
                     }
                 }
             }
@@ -69,8 +72,11 @@ class Stage16CropScreensInstrumentedTest {
         compose.waitForIdle()
         compose.onNodeWithText("선택한 비율 · 9:16").assertIsDisplayed()
         compose.onNodeWithTag("crop-preset-VERTICAL").assertIsSelected()
+        compose.onNodeWithTag("crop-selected-aspect").assertTextContains("9:16", substring = true)
         compose.onNodeWithTag("ui05a-crop-selection").performScrollTo().assertIsDisplayed()
         capture("stage16_crop_vertical.png")
+        compose.onNodeWithTag("crop-apply").assertIsDisplayed().performClick()
+        compose.runOnIdle { check(applied.single() != null) }
         compose.onNodeWithTag("crop-preset-SQUARE").performScrollTo().performClick()
         compose.onNodeWithText("선택한 비율 · 1:1").assertIsDisplayed()
         compose.onNodeWithTag("crop-preset-SQUARE").assertIsSelected()
@@ -78,12 +84,19 @@ class Stage16CropScreensInstrumentedTest {
         compose.onNodeWithTag("crop-preset-FREE").performScrollTo().performClick()
         compose.onNodeWithText("선택한 비율 · 자유").assertIsDisplayed()
         compose.onNodeWithTag("crop-preset-FREE").assertIsSelected()
+        // Free keeps the square region until either dimension is changed.
+        compose.onNodeWithTag("crop-selected-aspect").assertTextContains("1:1", substring = true)
         compose.onNodeWithTag("crop-free-width").performScrollTo().assertIsDisplayed()
         capture("stage16_crop_free.png")
         Ui07aVisualEvidence.capture("ui07a_light_crop.png")
         compose.runOnIdle { theme = QuickCutThemeMode.DARK }
         compose.onNodeWithTag("crop-preset-FREE").assertIsSelected()
         Ui07aVisualEvidence.capture("ui07a_dark_crop.png")
+        compose.onNodeWithTag("crop-reset").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("crop-preset-ORIGINAL").assertIsSelected()
+        compose.onNodeWithTag("crop-free-width").assertDoesNotExist()
+        compose.onNodeWithTag("crop-apply").performClick()
+        compose.runOnIdle { check(applied.size == 2 && applied.last() == null) }
     }
 
     @Test fun largeFontTabletCanReachApplyAction() {

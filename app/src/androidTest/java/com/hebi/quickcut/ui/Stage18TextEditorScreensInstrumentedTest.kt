@@ -22,6 +22,10 @@ import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -144,8 +148,15 @@ class Stage18TextEditorScreensInstrumentedTest {
         compose.onNodeWithTag("text-apply").assertIsDisplayed()
         compose.onNodeWithTag("text-apply").assertIsEnabled()
         capture("stage18_text_largefont.png")
-        compose.onNodeWithTag("text-layer-2").performScrollTo().performClick()
-        compose.onNodeWithTag("text-layer-input").performScrollTo().performTextReplacement("수정 중")
+        // The layer row scrolls horizontally inside a vertical editor. Bring
+        // both axes into view before targeting a button on the scaled tablet.
+        compose.onNodeWithTag("ui05a-selected-text-layer").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("text-layer-2").performScrollTo().assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> check(click()) }
+            .assertIsSelected()
+        compose.onNodeWithTag("text-layer-input").performScrollTo().assertIsDisplayed()
+            .assertTextContains("두 번째 문구").performTextReplacement("수정 중")
+        hideImeAndWait()
         compose.onNodeWithTag("text-section-timing").performScrollTo().performClick()
         compose.onNodeWithTag("ui05a-text-timing-fields").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("text-end-seconds").performScrollTo().performTextReplacement("1.5")
@@ -154,6 +165,9 @@ class Stage18TextEditorScreensInstrumentedTest {
         compose.onNodeWithTag("text-apply").assertDoesNotExist()
         compose.runOnIdle { visible = true }
         compose.onNodeWithTag("text-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("text-layer-2").assertIsSelected()
+        compose.onNodeWithTag("text-start-seconds").assertTextContains("0.2")
+        compose.onNodeWithTag("text-end-seconds").assertTextContains("1.5")
         compose.onNodeWithTag("text-time-apply").performScrollTo().performClick()
         compose.onNodeWithTag("text-apply").assertIsEnabled().performClick()
         compose.runOnIdle {

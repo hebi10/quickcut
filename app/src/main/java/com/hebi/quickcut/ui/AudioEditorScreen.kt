@@ -137,6 +137,7 @@ fun AudioEditorScreen(
                     loading = false,
                     waveform = AudioWaveformReader.read(
                         context.applicationContext, Uri.parse(clip.uri), clip.startMs, clip.durationMs,
+                        bars = 96,
                     ),
                 )
             }
@@ -355,10 +356,13 @@ private fun AudioWaveformPreview(
                 color = palette.secondaryText, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("audio-waveform-unavailable"))
         } else {
-            val scope = "클립 시작부터 최대 ${formatTime(waveform.sampledDurationMs)} 구간"
+            val scope = if (waveform.sampledDurationMs < clipDurationMs)
+                "처음 ${formatTime(waveform.sampledDurationMs)}" else "전체 ${formatTime(clipDurationMs)}"
             val status = if (muted) "음소거" else "음량 ${draft.volumePercent}%"
-            Canvas(Modifier.fillMaxWidth().height(76.dp).background(palette.surface, CutShape)
-                .testTag("audio-waveform").semantics { contentDescription = "$scope, $status" }) {
+            // Scale against the unedited peaks once so volume and fades stay comparable.
+            val reference = remember(waveform) { (waveform.peaks.maxOrNull() ?: 1f).coerceAtLeast(0.01f) }
+            Canvas(Modifier.fillMaxWidth().height(88.dp).background(palette.surface, CutShape)
+                .testTag("audio-waveform").semantics { contentDescription = "$scope, 원본 파형 대비 $status" }) {
                 val center = size.height / 2f
                 drawLine(palette.border, Offset(0f, center), Offset(size.width, center), 1.dp.toPx())
                 if (!muted) {
@@ -366,7 +370,7 @@ private fun AudioWaveformPreview(
                     waveform.peaks.forEachIndexed { index, peak ->
                         val x = step * (index + 0.5f)
                         val time = waveform.sampledDurationMs * (index + 0.5) / waveform.peaks.size
-                        val applied = peak * AudioEnvelope.gainAtMs(draft, clipDurationMs, time)
+                        val applied = (peak / reference) * AudioEnvelope.gainAtMs(draft, clipDurationMs, time)
                         val height = applied.coerceIn(0f, 1f) * center * 0.9f
                         if (height > 0f) {
                             drawLine(palette.accent, Offset(x, center - height),
@@ -375,7 +379,7 @@ private fun AudioWaveformPreview(
                     }
                 }
             }
-            Text("$scope · $status", color = palette.secondaryText,
+            Text("$scope · 원본 파형 대비 $status", color = palette.secondaryText,
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("audio-waveform-range"))
         }
     }

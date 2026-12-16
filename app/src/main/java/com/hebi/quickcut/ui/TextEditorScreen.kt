@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -81,6 +82,7 @@ import com.hebi.quickcut.editor.TrimInput
 import com.hebi.quickcut.editor.VideoClip
 import com.hebi.quickcut.editor.formatTime
 import com.hebi.quickcut.media.CompositionFactory
+import com.hebi.quickcut.media.TextOverlayEffects
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -174,26 +176,29 @@ private fun TextEditorContent(
         }
     }
 
-    val sourceAspect by produceState(16f / 9f, clip.uri) {
+    val fallbackSize = IntSize(1920, 1080)
+    val sourceSize by produceState(fallbackSize, clip.uri) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(context.applicationContext, Uri.parse(clip.uri))
                     val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
-                        ?.toIntOrNull() ?: 16
+                        ?.toIntOrNull() ?: fallbackSize.width
                     val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-                        ?.toIntOrNull() ?: 9
+                        ?.toIntOrNull() ?: fallbackSize.height
                     val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                         ?.toIntOrNull() ?: 0
                     require(w > 0 && h > 0)
-                    if (rotation % 180 != 0) h.toFloat() / w else w.toFloat() / h
+                    if (rotation % 180 != 0) IntSize(h, w) else IntSize(w, h)
                 } finally { retriever.release() }
-            }.getOrDefault(16f / 9f)
+            }.getOrDefault(fallbackSize)
         }
     }
     // CompositionFactory crops the source before positioning text on the visible frame.
-    val aspect = clip.crop?.let { sourceAspect * it.width / it.height } ?: sourceAspect
+    val outputWidth = (sourceSize.width * (clip.crop?.width ?: 1f)).coerceAtLeast(1f)
+    val outputHeight = (sourceSize.height * (clip.crop?.height ?: 1f)).coerceAtLeast(1f)
+    val aspect = outputWidth / outputHeight
 
     LaunchedEffect(clip.id, clip.uri, clip.startMs, clip.endMs, previewLayers, previewActive) {
         if (!previewActive) return@LaunchedEffect
@@ -236,11 +241,11 @@ private fun TextEditorContent(
         ClipToolHeader("text", "텍스트 오버레이", "현재 클립 · ${formatTime(clip.durationMs)}", onCancel, onHelp)
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(CutSpacing.sm),
         ) {
             FirstVisitGuideBanner("text", onHelp)
             BoxWithConstraints(
-                Modifier.fillMaxWidth().height(280.dp).background(Color.Black),
+                Modifier.fillMaxWidth().heightIn(max = 280.dp).background(Color.Black),
                 contentAlignment = Alignment.Center,
             ) {
                 val videoHeight = minOf(280.dp, maxWidth / aspect)
@@ -257,12 +262,21 @@ private fun TextEditorContent(
                         modifier = Modifier.fillMaxSize(),
                     )
                     if (current != null && current in visibleLayers) {
-                        val frameWidth = minOf(128.dp, videoWidth)
-                        val frameHeight = minOf(48.dp, videoHeight)
+                        val bounds = remember(current.text, current.size, current.alignment) {
+                            TextOverlayEffects.selectionBounds(current)
+                        }
+                        val sx = videoWidth / outputWidth
+                        val sy = videoHeight / outputHeight
+                        val frameWidth = minOf(videoWidth,
+                            maxOf(CutSizes.touchTarget, sx * bounds.width() + 12.dp))
+                        val frameHeight = minOf(videoHeight,
+                            maxOf(CutSizes.touchTarget, sy * bounds.height() + 12.dp))
+                        val centerX = videoWidth * current.x + sx * bounds.centerX()
+                        val centerY = videoHeight * current.y + sy * bounds.centerY()
                         Box(
                             Modifier.offset(
-                                x = videoWidth * current.x - frameWidth / 2f,
-                                y = videoHeight * current.y - frameHeight / 2f,
+                                x = (centerX - frameWidth / 2f).coerceIn(0.dp, videoWidth - frameWidth),
+                                y = (centerY - frameHeight / 2f).coerceIn(0.dp, videoHeight - frameHeight),
                             ).size(frameWidth, frameHeight)
                                 .testTag("text-selected-frame")
                                 .semantics { contentDescription = "선택한 문구 이동, ${current.text}" }
@@ -271,7 +285,7 @@ private fun TextEditorContent(
                                         onDragStart = { if (player.isPlaying) player.pause() },
                                     ) { change, drag ->
                                         change.consume()
-                                        // Pointer deltas use the displayed video size, not the smaller drag target.
+                                        // Pointer deltas are relative to the full visible video.
                                         val width = videoWidth.toPx().coerceAtLeast(1f)
                                         val height = videoHeight.toPx().coerceAtLeast(1f)
                                         updateLayer { it.moved(drag.x / width, drag.y / height) }

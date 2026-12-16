@@ -52,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -146,13 +147,10 @@ fun QuickCutApp(
     var selectedSaveDateMode by rememberSaveable {
         mutableStateOf(settings.loadSaveDate())
     }
-    var draftSaveDateMode by remember { mutableStateOf(selectedSaveDateMode) }
-    var selectedOutputQuality by remember { mutableStateOf(ExportQualitySettings()) }
-    var draftOutputQuality by remember { mutableStateOf(selectedOutputQuality) }
+    val saveOptions = rememberSaveOptionState(selectedSaveDateMode)
     val openSaveOptions: () -> Unit = {
         if (model.canStartExport && !inspectingExport) {
-            draftSaveDateMode = selectedSaveDateMode
-            draftOutputQuality = selectedOutputQuality
+            saveOptions.begin(selectedSaveDateMode)
             showSaveOptions = true
         }
     }
@@ -168,7 +166,7 @@ fun QuickCutApp(
     }
 
     val beginExportAfterReview: () -> Unit = {
-        model.inspectExport(selectedSaveAction, selectedSaveDateMode, selectedOutputQuality)
+        model.inspectExport(selectedSaveAction, selectedSaveDateMode, saveOptions.quality)
     }
     LaunchedEffect(model.needsReencodeConsent, model.page, model.timeline,
         model.isTrimInputValid, model.canStartExport) {
@@ -187,7 +185,7 @@ fun QuickCutApp(
             showSaveOptions = false
         }
         if (model.page == QuickCutPage.PICKER || model.page == QuickCutPage.COMPLETED) {
-            selectedOutputQuality = ExportQualitySettings()
+            saveOptions.resetQuality()
         }
     }
     val originalActionLauncher = rememberLauncherForActivityResult(
@@ -648,17 +646,16 @@ fun QuickCutApp(
                 if (action == OriginalAction.KEEP) settings.saveOriginalAction(action)
                 else if (action != selectedSaveAction) pendingOriginalAction = action
             },
-            dateMode = draftSaveDateMode,
-            onDateModeChange = { draftSaveDateMode = it },
+            dateMode = saveOptions.draftDate,
+            onDateModeChange = { saveOptions.draftDate = it },
             timeline = model.timeline,
-            outputQuality = draftOutputQuality,
-            onOutputQualityChange = { draftOutputQuality = it },
+            outputQuality = saveOptions.draftQuality,
+            onOutputQualityChange = { saveOptions.draftQuality = it },
             onHelp = showGuide,
             canSave = model.canStartExport && !inspectingExport,
             onSave = {
                 if (model.canStartExport && !inspectingExport) {
-                    selectedSaveDateMode = draftSaveDateMode
-                    selectedOutputQuality = draftOutputQuality
+                    selectedSaveDateMode = saveOptions.confirm()
                     showSaveOptions = false
                     beginExportAfterReview()
                 }
@@ -807,14 +804,14 @@ private fun LastSettingsDialog(
 ) {
     val palette = LocalCutPalette.current
     val initial = remember(settings) { settings.loadQuick() }
-    var headText by remember(initial) {
+    var headText by rememberSaveable(initial) {
         mutableStateOf((initial.leadingMs / 1_000.0).toString().removeSuffix(".0"))
     }
-    var tailText by remember(initial) {
+    var tailText by rememberSaveable(initial) {
         mutableStateOf((initial.trailingMs / 1_000.0).toString().removeSuffix(".0"))
     }
-    var mute by remember(initial) { mutableStateOf(initial.muteAudio) }
-    var chosenDate by remember(dateMode) { mutableStateOf(dateMode) }
+    var mute by rememberSaveable(initial) { mutableStateOf(initial.muteAudio) }
+    var chosenDate by rememberSaveable(dateMode) { mutableStateOf(dateMode) }
     fun timeValue(input: String): Long? =
         TrimInput.millisValue(input)?.takeIf { it <= 86_400_000L }
     val head = timeValue(headText)
@@ -890,6 +887,49 @@ private fun LastSettingsDialog(
         shape = CutDialogShape,
     )
 }
+
+// A rotation restores both the approved quality and any unconfirmed dialog edits.
+// Original-file permission is intentionally outside this state.
+internal class SaveOptionState(
+    date: SaveDateMode,
+    confirmed: ExportQualitySettings = ExportQualitySettings(),
+    draft: ExportQualitySettings = confirmed,
+) {
+    var draftDate by mutableStateOf(date)
+    var draftQuality by mutableStateOf(draft)
+    var quality by mutableStateOf(confirmed)
+        private set
+
+    fun begin(date: SaveDateMode) {
+        draftDate = date
+        draftQuality = quality
+    }
+
+    fun confirm(): SaveDateMode {
+        quality = draftQuality
+        return draftDate
+    }
+
+    fun resetQuality() {
+        quality = ExportQualitySettings()
+        draftQuality = quality
+    }
+}
+
+private val saveOptionSaver = listSaver<SaveOptionState, String>(
+    save = { listOf(it.draftDate.name) + it.quality.savedNames() + it.draftQuality.savedNames() },
+    restore = { values ->
+        if (values.size != 7) return@listSaver null
+        val date = SaveDateMode.entries.find { it.name == values[0] } ?: return@listSaver null
+        val confirmed = restoreQuality(values.subList(1, 4)) ?: return@listSaver null
+        val draft = restoreQuality(values.subList(4, 7)) ?: return@listSaver null
+        SaveOptionState(date, confirmed, draft)
+    },
+)
+
+@Composable
+internal fun rememberSaveOptionState(date: SaveDateMode): SaveOptionState =
+    rememberSaveable(saver = saveOptionSaver) { SaveOptionState(date) }
 
 @Composable
 internal fun RestoreRecoveryDialog(

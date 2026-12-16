@@ -84,6 +84,12 @@ class Stage18TextEditorScreensInstrumentedTest {
                 }
             }
         }
+        // Seek twice while the composition warms up. Check the actual player, not the slider.
+        val seek = compose.onNodeWithTag("text-preview-seek")
+        seek.performSemanticsAction(SemanticsActions.SetProgress) { it(750f) }
+        seek.performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
+        compose.waitUntil(15_000L) { compose.runOnUiThread { isAtPreviewTarget(1_500L) } }
+        seek.performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
         compose.onNodeWithTag("text-layer-add").performScrollTo().assertIsEnabled()
         capture("stage18_text_empty.png")
         // Replay a physical tap after revealing the button; semantics-only click can be
@@ -212,6 +218,20 @@ class Stage18TextEditorScreensInstrumentedTest {
             assertEquals(clip.textLayers.first(), applied?.first())
             assertEquals(clip.textLayers.last().copy(text = "수정 중", endMs = 1_500L), applied?.last())
         }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun isAtPreviewTarget(targetMs: Long): Boolean {
+        fun find(view: android.view.View): androidx.media3.common.Player? {
+            if (view is androidx.media3.ui.PlayerView) return view.player
+            if (view is android.view.ViewGroup) for (i in 0 until view.childCount) {
+                find(view.getChildAt(i))?.let { return it }
+            }
+            return null
+        }
+        val player = find(compose.activity.window.decorView) ?: return false
+        return player.playbackState == androidx.media3.common.Player.STATE_READY &&
+            kotlin.math.abs(player.currentPosition - targetMs) <= 50L
     }
 
     private fun hideImeAndWait() {

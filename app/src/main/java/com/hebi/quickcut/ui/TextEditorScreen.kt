@@ -128,12 +128,13 @@ private fun TextEditorContent(
     }
     var selectedId by rememberSaveable { mutableStateOf(layers.firstOrNull()?.id) }
     var positionMs by rememberSaveable { mutableStateOf(layers.firstOrNull()?.startMs ?: 0L) }
+    var pendingSeekMs by remember(player) { mutableStateOf<Long?>(null) }
     var playing by remember(player) { mutableStateOf(false) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) positionMs = clip.durationMs
+                if (playbackState == Player.STATE_ENDED && pendingSeekMs == null) positionMs = clip.durationMs
             }
         }
         player.addListener(listener)
@@ -147,7 +148,9 @@ private fun TextEditorContent(
     val previewActive = rememberAuxiliaryPreviewActive(
         player,
         onInactive = {
-            if (player.isPlaying) positionMs = player.currentPosition.coerceIn(0L, clip.durationMs)
+            if (player.isPlaying && pendingSeekMs == null) {
+                positionMs = player.currentPosition.coerceIn(0L, clip.durationMs)
+            }
             player.pause()
         },
         onError = { previewFailure = "영상 미리보기를 정지하지 못했습니다." },
@@ -165,8 +168,11 @@ private fun TextEditorContent(
     val visibleLayers = previewLayers.filter { it.visibleAt(positionMs) }
 
     fun seekWhenReady(targetMs: Long) {
+        // During preparation only the latest requested position should survive.
+        pendingSeekMs = targetMs
         if (previewCanLoadMedia(lifecycleOwner) &&
             (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED)) {
+            pendingSeekMs = null
             runCatching {
                 if (player.playbackState == Player.STATE_ENDED) player.pause()
                 player.seekTo(targetMs)
@@ -204,7 +210,8 @@ private fun TextEditorContent(
         if (!previewActive) return@LaunchedEffect
         delay(180)
         if (!previewCanLoadMedia(lifecycleOwner)) return@LaunchedEffect
-        val at = positionMs.coerceIn(0L, clip.durationMs)
+        val at = (pendingSeekMs ?: positionMs).coerceIn(0L, clip.durationMs)
+        pendingSeekMs = null
         player.pause()
         try {
             player.setComposition(
@@ -217,9 +224,14 @@ private fun TextEditorContent(
             previewFailure = error.localizedMessage ?: "텍스트 미리보기를 준비하지 못했습니다."
         }
     }
-    LaunchedEffect(player) {
+    LaunchedEffect(player, lifecycleOwner) {
         while (isActive) {
-            if (player.isPlaying) positionMs = player.currentPosition.coerceIn(0L, clip.durationMs)
+            val target = pendingSeekMs
+            if (target != null) {
+                seekWhenReady(target)
+            } else if (player.isPlaying) {
+                positionMs = player.currentPosition.coerceIn(0L, clip.durationMs)
+            }
             delay(120L)
         }
     }

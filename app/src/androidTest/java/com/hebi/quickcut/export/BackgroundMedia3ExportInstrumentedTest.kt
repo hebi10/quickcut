@@ -20,6 +20,7 @@ import com.hebi.quickcut.QuickCutApplication
 import com.hebi.quickcut.editor.EditorSessionSnapshot
 import com.hebi.quickcut.editor.EditorSessionStore
 import com.hebi.quickcut.editor.EditorViewModel
+import com.hebi.quickcut.editor.OriginalAction
 import com.hebi.quickcut.editor.QuickCutPage
 import com.hebi.quickcut.editor.SingleExportStore
 import com.hebi.quickcut.media.ExportMethod
@@ -28,6 +29,7 @@ import com.hebi.quickcut.media.FastExportReason
 import com.hebi.quickcut.media.MediaReader
 import com.hebi.quickcut.media.SaveDateMode
 import java.io.File
+import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -113,8 +115,9 @@ class BackgroundMedia3ExportInstrumentedTest {
             withContext(Dispatchers.Main) { model.cancelExport() }
             awaitExportStopped()
             trace("after.exportStopped")
-            originalGalleryRows?.let { before ->
-                (galleryRows() - before).forEach { context.contentResolver.delete(it, null, null) }
+            val output = model.completedUri
+            if (output != null && originalGalleryRows?.contains(output) == false && output in galleryRows()) {
+                context.contentResolver.delete(output, null, null)
             }
             withContext(Dispatchers.Main) { model.startNew() }
         }
@@ -160,6 +163,7 @@ class BackgroundMedia3ExportInstrumentedTest {
     @Test
     fun cancellingOffscreenMedia3ProcessingLeavesNoGalleryOutputOrStagedWriter() = runBlocking {
         trace("cancel.body.start")
+        val before = sources.map(::sourceDigest)
         // Catches cancellation being lost while offscreen or cleanup releasing the
         // foreground lease before the Media3 writer and output have been removed.
         startExportAndMoveOffscreenAfterProgress()
@@ -168,6 +172,7 @@ class BackgroundMedia3ExportInstrumentedTest {
             assertEquals("Cancellation must happen during processing", QuickCutPage.EXPORTING, model.page)
             assertFalse("Cancellation must precede gallery finalization", model.isFinalizing)
             assertEquals(FastExportReason.MULTIPLE_SOURCES, model.exportDiagnostics.smartCutReason)
+            trace("cancel.enter")
             model.cancelExport()
         }
         trace("cancel.requested")
@@ -184,12 +189,55 @@ class BackgroundMedia3ExportInstrumentedTest {
             originalGalleryRows, galleryRows())
         assertEquals("The writer must stop before its foreground lease ends",
             originalStagingFiles, cachedMp4Files())
+        assertEquals("Cancellation changed a source", before, sources.map(::sourceDigest))
+        if (Build.VERSION.SDK_INT == 35) {
+            retryAfterCancellation()
+            assertEquals("Retry changed a source", before, sources.map(::sourceDigest))
+        }
         trace("cancel.body.done")
+    }
+
+    private fun sourceDigest(file: File): List<Byte> {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().toList()
+    }
+
+    private suspend fun retryAfterCancellation() {
+        trace("cancel.retry.start")
+        wakeAndBringTaskToFront()
+        activityRule.scenario.onActivity { activity ->
+            assertTrue(model.canStartExport)
+            assertEquals(72_000L, model.timeline.totalDurationMs)
+            model.timeline.clips.forEach { model.trimClip(it.id, 500L, 2_500L) }
+            assertEquals(4_000L, model.timeline.totalDurationMs)
+            model.startExport(activity, selectedOriginalAction = OriginalAction.KEEP, selectedDateMode = SaveDateMode.CURRENT,
+                exportMode = ExportMode.ALLOW_REENCODE)
+            assertEquals(QuickCutPage.EXPORTING, model.page)
+        }
+        awaitExportStopped()
+        assertEquals("A new encode must succeed after cancellation: ${model.errorMessage}",
+            QuickCutPage.COMPLETED, model.page)
+        val output = checkNotNull(model.completedUri)
+        assertEquals(ExportMethod.VIDEO_REENCODE, model.completedExportReport?.method)
+        MediaReader.validateExport(context, output, 4_000L, expectAudio = true)
+        assertEquals(setOf(output), galleryRows() - checkNotNull(originalGalleryRows))
+        assertEquals(originalStagingFiles, cachedMp4Files())
+        assertFalse(model.hasUnresolvedExport)
+        assertNull(SingleExportStore(context).load())
+        trace("cancel.retry.done")
     }
 
     private suspend fun startExportAndMoveOffscreenAfterProgress() {
         activityRule.scenario.onActivity { activity ->
-            model.startExport(activity, selectedDateMode = SaveDateMode.CURRENT,
+            model.startExport(activity, selectedOriginalAction = OriginalAction.KEEP, selectedDateMode = SaveDateMode.CURRENT,
                 exportMode = ExportMode.ALLOW_REENCODE)
             assertEquals(QuickCutPage.EXPORTING, model.page)
         }
@@ -218,6 +266,12 @@ class BackgroundMedia3ExportInstrumentedTest {
                         // UiAutomation shell commands can wait for system services.
                         // Never block Android Main while sleeping the API 29 display.
                         shell("input keyevent KEYCODE_SLEEP")
+                        withTimeout(5_000L) {
+                            while (power.isInteractive) {
+                                assertTrue("The export ended during display sleep", ExportWorkMonitor.isRunning)
+                                delay(25L)
+                            }
+                        }
                         assertFalse("Media3 must remain in flight with the display off", power.isInteractive)
                         assertTrue("Media3 must still be processing when offscreen", ExportWorkMonitor.isRunning)
                         trace("offscreen.displayOff")

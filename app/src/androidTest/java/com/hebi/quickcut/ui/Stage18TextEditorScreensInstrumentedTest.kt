@@ -89,9 +89,12 @@ class Stage18TextEditorScreensInstrumentedTest {
         seek.performSemanticsAction(SemanticsActions.SetProgress) { it(750f) }
         seek.performSemanticsAction(SemanticsActions.SetProgress) { it(1_500f) }
         compose.waitUntil(15_000L) { compose.runOnUiThread { isAtPreviewTarget(1_500L) } }
-        seek.performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
-        compose.onNodeWithTag("text-layer-add").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("text-video-preview").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("text-layer-add").assertIsEnabled()
+        compose.onNodeWithTag("text-apply").assertIsDisplayed()
         capture("stage18_text_empty.png")
+        seek.performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
+        compose.waitUntil(15_000L) { compose.runOnUiThread { isAtPreviewTarget(0L) } }
         // Replay a physical tap after revealing the button; semantics-only click can be
         // acknowledged even when the emulator has not delivered the touch to the UI.
         compose.onNodeWithTag("text-layer-add").performScrollTo().assertIsEnabled()
@@ -268,6 +271,9 @@ class Stage18TextEditorScreensInstrumentedTest {
         check(dir.isDirectory || dir.mkdirs())
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         var verified: Bitmap? = null
+        val emptyPreview = if (name == "stage18_text_empty.png") {
+            compose.onNodeWithTag("text-video-preview").fetchSemanticsNode().boundsInWindow
+        } else null
         // SwiftShader sometimes returns a transient white frame while the Compose surface
         // is being updated. Retry a bounded number of real captures; never accept a blank PNG.
         for (attempt in 1..6) {
@@ -286,7 +292,21 @@ class Stage18TextEditorScreensInstrumentedTest {
                         scanned++
                     }
                 }
-                val visible = if (name == "stage18_text_styled.png" ||
+                val visible = if (emptyPreview != null) {
+                    // The fixture is solid blue. A ready frame is not a dark placeholder.
+                    var samples = 0
+                    var blue = 0
+                    val minX = emptyPreview.left.toInt().coerceAtLeast(0)
+                    val maxX = emptyPreview.right.toInt().coerceAtMost(candidate.width)
+                    val minY = emptyPreview.top.toInt().coerceAtLeast(0)
+                    val maxY = emptyPreview.bottom.toInt().coerceAtMost(candidate.height)
+                    for (y in minY until maxY step step) for (x in minX until maxX step step) {
+                        val p = candidate.getPixel(x, y)
+                        samples++
+                        if (Color.blue(p) > 160 && Color.red(p) < 80 && Color.green(p) < 80) blue++
+                    }
+                    samples >= 32 && blue * 3 > samples && hasVisibleEditorChrome(candidate)
+                } else if (name == "stage18_text_styled.png" ||
                     name == "stage18_text_selected.png"
                 ) {
                     // The keyboard and scrolling editor can hide the black
@@ -300,7 +320,7 @@ class Stage18TextEditorScreensInstrumentedTest {
                     verified = candidate
                     break
                 }
-                if ((name == "stage18_text_styled.png" ||
+                if ((emptyPreview != null || name == "stage18_text_styled.png" ||
                     name == "stage18_text_selected.png") && attempt == 6
                 ) {
                     val rejected = File(dir, name.removeSuffix(".png") + "_rejected.png")

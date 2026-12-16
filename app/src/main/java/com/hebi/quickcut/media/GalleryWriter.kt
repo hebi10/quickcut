@@ -318,12 +318,7 @@ class GalleryWriter(private val context: Context) {
 
     private fun createPendingUri(outputBaseName: String?): Uri {
         val dateString = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        val basename = outputBaseName
-            ?.substringBeforeLast('.')
-            ?.replace(Regex("""[^\p{L}\p{N}._-]+"""), "_")
-            ?.take(56)
-            ?.trim('_', '.', ' ')
-            ?.takeIf { it.isNotBlank() }
+        val basename = outputBaseName?.let { videoNameStem(it) }?.takeIf { it.isNotBlank() }
         val name = (basename?.let { it + "_QuickCut_" } ?: "QuickCut_") +
             dateString + "_" + UUID.randomUUID().toString().take(6) + ".mp4"
         val values = ContentValues().apply {

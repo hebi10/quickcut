@@ -27,7 +27,7 @@ class TestVerification(
         require(account.matches(Regex("[a-f0-9]{64}")))
     }
 
-    internal suspend fun check(token: String): Access = withContext(Dispatchers.IO) {
+    internal suspend fun check(receipt: Evidence): Access = withContext(Dispatchers.IO) {
         try {
             val session = sessionBearer()
             if (session.isBlank() || session.any { it.isWhitespace() }) return@withContext Access.Unknown
@@ -43,7 +43,8 @@ class TestVerification(
                     setRequestProperty("Authorization", "Bearer " + session)
                     setRequestProperty("Content-Type", "application/json")
                 }
-                val body = JSONObject().put("purchaseToken", token).toString()
+                val body = JSONObject().put("purchaseToken", receipt.token)
+                    .put("product", receipt.product).toString()
                 request.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 if (request.responseCode != 200) return@withContext Access.Unknown
                 val bytes = request.inputStream.use { input ->
@@ -57,7 +58,7 @@ class TestVerification(
                     if (used == buffer.size) return@withContext Access.Unknown
                     String(buffer, 0, used, Charsets.UTF_8)
                 }
-                parseVerification(bytes)
+                parseVerification(bytes, receipt.product)
             } finally {
                 request.disconnect()
             }
@@ -70,13 +71,15 @@ class TestVerification(
     }
 }
 
-internal fun parseVerification(body: String): Access {
+internal fun parseVerification(body: String, product: String): Access {
     return try {
         val value = JSONObject(body)
         when (value.getString("status")) {
             "free" -> Access.Free
+            "lifetime" -> if (product == PERMANENT) Access.Lifetime(false) else Access.Unknown
             "verified" -> {
-                val plan = Plan.entries.singleOrNull { it.id == value.getString("plan") }
+                if (product != PRODUCT) return Access.Unknown
+                val plan = Plan.entries.singleOrNull { it != Plan.LIFETIME && it.id == value.getString("plan") }
                     ?: return Access.Unknown
                 val expiry = value.get("expiresMs")
                 val renewing = value.get("renewing")

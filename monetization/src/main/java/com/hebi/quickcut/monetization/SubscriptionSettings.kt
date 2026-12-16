@@ -108,6 +108,11 @@ internal fun SubscriptionPanel(
     val access = state.access
     val status = when {
         state.busy -> "Google Play에서 결제를 확인하고 있습니다."
+        access is Access.Lifetime -> if (access.alsoSubscribed) {
+            "광고 영구 제거가 적용됐습니다. 기존 구독은 자동으로 취소되지 않습니다. Play에서 확인해 주세요."
+        } else {
+            "광고 영구 제거가 적용됐습니다. 다시 결제할 필요가 없습니다."
+        }
         access is Access.Verified -> {
             val date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(access.expiresMs))
             val period = if (access.plan == Plan.MONTHLY) "월간" else "연간"
@@ -126,11 +131,17 @@ internal fun SubscriptionPanel(
         Text(status, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (access == Access.Free && state.prices.isNotEmpty() && !state.busy) {
-            Text("취소할 때까지 자동 갱신됩니다. Google Play에서 언제든 취소할 수 있습니다.",
-                style = MaterialTheme.typography.bodySmall)
+            if (state.prices.keys.any { it != Plan.LIFETIME }) {
+                Text("월간·연간 구독은 취소할 때까지 자동 갱신됩니다. Google Play에서 언제든 취소할 수 있습니다.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             for (plan in Plan.entries) {
                 val price = state.prices[plan]?.price ?: continue
-                val label = if (plan == Plan.MONTHLY) "월간 구독 · 매월" else "연간 구독 · 매년"
+                val label = when (plan) {
+                    Plan.MONTHLY -> "월간 구독 · 매월"
+                    Plan.YEARLY -> "연간 구독 · 매년"
+                    Plan.LIFETIME -> "광고 영구 제거 · 1회 결제"
+                }
                 OutlinedButton(
                     onClick = { onChoose(plan) }, modifier = control,
                     enabled = access.canStart(plan, state.prices, state.busy) && !privacyBusy,
@@ -138,7 +149,8 @@ internal fun SubscriptionPanel(
                 ) { Text("$label $price") }
             }
         }
-        if (access is Access.Verified || access == Access.Pending || access == Access.Unknown) {
+        if (access is Access.Verified || access == Access.Pending || access == Access.Unknown ||
+            (access is Access.Lifetime && access.alsoSubscribed)) {
             Button(onClick = onManage, modifier = control, shape = shape) { Text("Play에서 구독 관리") }
         }
         state.notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }

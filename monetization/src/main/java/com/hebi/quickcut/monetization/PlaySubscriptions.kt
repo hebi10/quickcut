@@ -44,7 +44,7 @@ internal class PlaySubscriptions(
 
     var state by mutableStateOf(StoreState())
         private set
-    private var product: ProductDetails? = null
+    private val products = mutableMapOf<String, ProductDetails>()
     private var connecting = false
     private var generation = 0L
     private var lookup: Job? = null
@@ -99,7 +99,7 @@ internal class PlaySubscriptions(
         renewal?.cancel()
         timeout?.cancel()
         connecting = false
-        product = null
+        products.clear()
         state = StoreState()
         timeout = scope.launch {
             delay(30_000)
@@ -111,34 +111,46 @@ internal class PlaySubscriptions(
     private fun unknown() {
         ++generation
         connecting = false
-        product = null
+        products.clear()
         lookup?.cancel()
         timeout?.cancel()
         renewal?.cancel()
         state = StoreState(Access.Unknown)
     }
 
-    private fun query(stamp: Long) {
-        val params = QueryPurchasesParams.newBuilder().setProductType(ProductType.SUBS)
+    // Never offer a new payment from a partial inventory. Each product type has
+    // its own Play query, and the callback generation belongs to this account.
+    private fun query(stamp: Long, updated: List<Purchase> = emptyList()) {
+        val subs = QueryPurchasesParams.newBuilder().setProductType(ProductType.SUBS)
             .includeSuspendedSubscriptions(true).build()
-        client.queryPurchasesAsync(params) { result, purchases ->
+        val items = QueryPurchasesParams.newBuilder().setProductType(ProductType.INAPP).build()
+        client.queryPurchasesAsync(subs) { subResult, subscriptions ->
             scope.launch {
                 if (stamp != generation) return@launch
-                if (result.responseCode == BillingResponseCode.OK) evaluate(stamp, purchases)
-                else unknown()
+                if (subResult.responseCode != BillingResponseCode.OK) {
+                    unknown()
+                    return@launch
+                }
+                client.queryPurchasesAsync(items) { itemResult, purchases ->
+                    scope.launch inventory@{
+                        if (stamp != generation) return@inventory
+                        if (itemResult.responseCode != BillingResponseCode.OK) unknown()
+                        else evaluate(stamp, (updated + subscriptions + purchases).distinctBy { it.purchaseToken })
+                    }
+                }
             }
         }
     }
 
     private fun evaluate(stamp: Long, purchases: List<Purchase>) {
-        val relevant = purchases.filter { PRODUCT in it.products }
-        if (relevant.any { it.isSuspended || it.purchaseState !in
+        val relevant = purchases.filter { PRODUCT in it.products || PERMANENT in it.products }
+        if (relevant.any { it.products.size != 1 || it.isSuspended || it.purchaseState !in
                 setOf(Purchase.PurchaseState.PURCHASED, Purchase.PurchaseState.PENDING) }) {
             unknown()
             return
         }
         val tokens = relevant.map {
-            Evidence(PRODUCT, it.purchaseToken, it.purchaseState == Purchase.PurchaseState.PENDING)
+            Evidence(it.products.single(), it.purchaseToken, it.purchaseState == Purchase.PurchaseState.PENDING)
         }
         lookup = scope.launch {
             val result = resolve(tokens, System.currentTimeMillis(), verification::check)
@@ -149,11 +161,15 @@ internal class PlaySubscriptions(
                 return@launch
             }
             state = StoreState(result)
-            if (result == Access.Free) queryCatalog(stamp)
-            if (result is Access.Verified || result == Access.Pending) {
+            if (result == Access.Free) {
+                queryCatalog(stamp, PRODUCT, ProductType.SUBS)
+                queryCatalog(stamp, PERMANENT, ProductType.INAPP)
+            }
+            if (result is Access.Verified || result is Access.Lifetime || result == Access.Pending) {
                 renewal = scope.launch {
                     val wait = when (result) {
                         is Access.Verified -> (result.expiresMs - System.currentTimeMillis()).coerceIn(1_000L, 300_000L)
+                        is Access.Lifetime -> 300_000L
                         else -> 60_000L
                     }
                     delay(wait)
@@ -163,18 +179,25 @@ internal class PlaySubscriptions(
         }
     }
 
-    private fun queryCatalog(stamp: Long) {
+    private fun queryCatalog(stamp: Long, id: String, type: String) {
         val selection = QueryProductDetailsParams.Product.newBuilder()
-            .setProductId(PRODUCT).setProductType(ProductType.SUBS).build()
+            .setProductId(id).setProductType(type).build()
         val request = QueryProductDetailsParams.newBuilder().setProductList(listOf(selection)).build()
         client.queryProductDetailsAsync(request) { result, response ->
             scope.launch {
                 if (stamp != generation || state.access != Access.Free) return@launch
                 val details = response.productDetailsList.singleOrNull {
-                    it.productId == PRODUCT && it.productType == ProductType.SUBS
+                    it.productId == id && it.productType == type
                 }
                 if (result.responseCode != BillingResponseCode.OK || details == null) return@launch
-                val offers = details.subscriptionOfferDetails.orEmpty().mapNotNull { offer ->
+                val offers = if (id == PERMANENT) {
+                    details.oneTimePurchaseOfferDetailsList.orEmpty().mapNotNull { offer ->
+                        if (offer.rentalDetails != null || offer.offerId != null ||
+                            offer.purchaseOptionId != Plan.LIFETIME.id) return@mapNotNull null
+                        Rate(Plan.LIFETIME.id, Plan.LIFETIME.period, offer.formattedPrice,
+                            offer.priceAmountMicros, offer.priceCurrencyCode, offer.offerToken.orEmpty())
+                    }
+                } else details.subscriptionOfferDetails.orEmpty().mapNotNull { offer ->
                     val price = offer.pricingPhases.pricingPhaseList.singleOrNull() ?: return@mapNotNull null
                     if (price.recurrenceMode != ProductDetails.RecurrenceMode.INFINITE_RECURRING) {
                         return@mapNotNull null
@@ -182,14 +205,14 @@ internal class PlaySubscriptions(
                     Rate(offer.basePlanId, price.billingPeriod, price.formattedPrice,
                         price.priceAmountMicros, price.priceCurrencyCode, offer.offerToken, offer.offerId != null)
                 }
-                product = details
-                state = state.copy(prices = rates(offers))
+                products[id] = details
+                state = state.copy(prices = state.prices + rates(offers))
             }
         }
     }
 
     fun buy(plan: Plan) {
-        val details = product ?: return
+        val details = products[if (plan == Plan.LIFETIME) PERMANENT else PRODUCT] ?: return
         if (!foreground || activity.isFinishing || activity.isDestroyed ||
             !state.access.canStart(plan, state.prices, state.busy)) return
         if (!client.isReady) {
@@ -210,8 +233,7 @@ internal class PlaySubscriptions(
         state = state.copy(busy = false)
         when (result.responseCode) {
             BillingResponseCode.OK -> {
-                if (purchases.isNullOrEmpty() || purchases.none { PRODUCT in it.products }) refresh()
-                else evaluate(begin(), purchases)
+                if (client.isReady) query(begin(), purchases.orEmpty()) else refresh()
             }
             BillingResponseCode.ITEM_ALREADY_OWNED -> refresh()
             BillingResponseCode.USER_CANCELED -> if (openedHere) {

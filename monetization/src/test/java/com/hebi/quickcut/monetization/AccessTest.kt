@@ -57,7 +57,7 @@ class AccessTest {
 
     @Test fun retainedAccessWinsOverPendingAndHandlesTokenRotation() = runBlocking {
         val result = resolve(listOf(paid, paid.copy(token = "b"), paid.copy(pending = true)), 100) {
-            if (it == "b") active else Access.Free
+            if (it.token == "b") active else Access.Free
         }
         assertEquals(active, result)
     }
@@ -82,6 +82,26 @@ class AccessTest {
     @Test fun onlyConfirmedFreeHomeWithConsentAndInitializedSdkCanRequestAds() {
         for (mask in 0..7) {
             assertEquals(mask == 7, Access.Free.allowBanner(mask and 1 != 0, mask and 2 != 0, mask and 4 != 0))
+        }
+    }
+
+    @Test fun lifetimeWinsAndWarnsIfTheUserAlsoHoldsASubscription() = runBlocking {
+        val result = resolve(listOf(paid, full), 100) {
+            if (it.product == PERMANENT) Access.Lifetime(false) else active
+        }
+        assertEquals(Access.Lifetime(true), result)
+        assertFalse(result.allowBanner(true, true, true))
+        for (plan in Plan.entries) assertFalse(result.canStart(plan, rates(listOf(month, year, once)), false))
+        assertEquals(Access.Unknown, resolve(listOf(paid), 100) { Access.Lifetime(false) })
+        assertEquals(Access.Unknown, resolve(listOf(full), 100) { active })
+    }
+
+    @Test fun everySubscriptionBlocksAnotherSubscriptionAndAOneTimePayment() {
+        val plans = rates(listOf(month, year, once))
+        for (choice in Plan.entries) {
+            assertFalse(active.canStart(choice, plans, false))
+            assertFalse(Access.Pending.canStart(choice, plans, false))
+            assertFalse(Access.Unknown.canStart(choice, plans, false))
         }
     }
 }

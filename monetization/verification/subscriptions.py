@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from urllib.parse import quote
 
 PRODUCT = "quickcut_ad_free"
+PERMANENT = "quickcut_ad_free_lifetime"
 ROOT = "/androidpublisher/v3/applications/com.hebi.quickcut/purchases/"
 RETRY = {"status": "retry"}
 FREE = {"status": "free"}
@@ -40,6 +41,12 @@ class Publisher:
 
     def acknowledge(self, token):
         self._send("POST", f"subscriptions/{PRODUCT}/tokens/{quote(token, safe='')}:acknowledge")
+
+    def get_product(self, token):
+        return self._send("GET", "productsv2/tokens/" + quote(token, safe=""))
+
+    def acknowledge_product(self, token):
+        self._send("POST", f"products/{PERMANENT}/tokens/{quote(token, safe='')}:acknowledge")
 
 
 def _hash(token):
@@ -124,6 +131,46 @@ def verify(play, database, account, token, now):
         return RETRY
 
 
+def verify_lifetime(play, database, account, token):
+    """The single purchase is non-consumable. Never call consume, even for a test account."""
+    if not isinstance(account, str) or not re.fullmatch("[0-9a-f]{64}", account) or not _valid_token(token):
+        return RETRY
+    try:
+        item = play.get_product(token)
+        if not isinstance(item.get("testPurchaseContext"), dict):
+            return RETRY
+        if item.get("obfuscatedExternalAccountId") != account:
+            return RETRY
+        line, = item["productLineItem"]
+        if line["productId"] != PERMANENT:
+            return RETRY
+        state = item["purchaseStateContext"]["purchaseState"]
+        key = _hash(token)
+        if state == "CANCELLED":
+            return FREE if _record(database, account, key, None, 0) else RETRY
+        details = line["productOfferDetails"]
+        if (state != "PURCHASED" or details["purchaseOptionId"] != "lifetime"
+                or details.get("rentOfferDetails") is not None or details.get("offerId")
+                or details["consumptionState"] != "CONSUMPTION_STATE_YET_TO_BE_CONSUMED"
+                or type(details["quantity"]) is not int or details["quantity"] != 1
+                or type(details["refundableQuantity"]) is not int):
+            return RETRY
+        if details["refundableQuantity"] == 0:
+            return FREE if _record(database, account, key, None, 0) else RETRY
+        ack = item["acknowledgementState"]
+        if details["refundableQuantity"] != 1 or ack not in (
+                "ACKNOWLEDGEMENT_STATE_PENDING", "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED"):
+            return RETRY
+        # Dedicated sentinel for a verified non-expiring grant. Recheck every restoration.
+        if not _record(database, account, key, None, -1):
+            return RETRY
+        if ack == "ACKNOWLEDGEMENT_STATE_PENDING":
+            play.acknowledge_product(token)
+        return {"status": "lifetime"}
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, HTTPException, sqlite3.Error):
+        return RETRY
+
+
 def handle(body, authenticated_account, play, database):
     """Called after the host verifies the session. Do not log the request or purchase token."""
     if len(body) > 8192:
@@ -132,6 +179,10 @@ def handle(body, authenticated_account, play, database):
         data = json.loads(body)
     except (ValueError, TypeError, RecursionError):
         return RETRY
-    if not isinstance(data, dict) or set(data) != {"purchaseToken"}:
+    if not isinstance(data, dict) or set(data) != {"purchaseToken", "product"}:
+        return RETRY
+    if data["product"] == PERMANENT:
+        return verify_lifetime(play, database, authenticated_account, data["purchaseToken"])
+    if data["product"] != PRODUCT:
         return RETRY
     return verify(play, database, authenticated_account, data["purchaseToken"], datetime.now(timezone.utc))

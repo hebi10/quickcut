@@ -28,6 +28,26 @@ class ExtractionPlannerTest {
         assertNull(ExtractionPlanner.replace(second, 2, 0, 4_000, 15_000))
     }
 
+    @Test fun directCopyIsStillSelectableWhenOtherRangesRequireReencodingWithoutSuggestions() {
+        val reviewed = mapOf(1L to true, 2L to false)
+        assertEquals(setOf(1L), ExtractionPlanner.fastSelectionIds(reviewed, emptySet()))
+        assertTrue(ExtractionPlanner.fastSelectionIds(mapOf(2L to false), emptySet()).isEmpty())
+    }
+
+    @Test fun fastSelectionIncludesOnlyReviewedDirectCopiesAndSuggestedRanges() {
+        val reviewed = mapOf(1L to true, 2L to false, 3L to false)
+        assertEquals(setOf(1L, 2L), ExtractionPlanner.fastSelectionIds(reviewed, setOf(2L, 4L)))
+    }
+
+    @Test fun saveRequiresAppliedTimesEvenForValidManualEdits() {
+        val applied = ExtractionRange(1L, 500L, 4_000L)
+        assertTrue(applied.matchesInput("0,50", "4.00"))
+        assertFalse(applied.matchesInput("0.6", "4"))
+        assertFalse(applied.matchesInput("0.5", "3.95"))
+        assertFalse(applied.matchesInput("", "4"))
+        assertFalse(applied.matchesInput("0.5", "0.55"))
+    }
+
     @Test fun exportsAreIndependentSingleClipTimelines() {
         val timeline = ExtractionPlanner.timeline("content://media/clip", 15_000, true,
             ExtractionRange(3, 5_000, 9_000))

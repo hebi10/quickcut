@@ -193,6 +193,9 @@ fun ExtractionScreen(
                 }
             }
         } else {
+            val draft = remember(session.sourceUri, selected?.range) {
+                selected?.let { ExtractionRangeDraft(it.range) }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("원본 영상", color = palette.secondaryText,
                     style = MaterialTheme.typography.labelMedium)
@@ -216,7 +219,7 @@ fun ExtractionScreen(
                             ExtractionPlayer(player)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            ExtractionRangeEditor(model, selected)
+                            ExtractionRangeEditor(model, selected, draft)
                             ExtractionRows(model)
                         }
                     }
@@ -233,7 +236,7 @@ fun ExtractionScreen(
                                 style = MaterialTheme.typography.titleSmall)
                             ExtractionPlayer(player)
                         }
-                        ExtractionRangeEditor(model, selected)
+                        ExtractionRangeEditor(model, selected, draft)
                         ExtractionRows(model)
                     }
                 }
@@ -274,9 +277,14 @@ fun ExtractionScreen(
                         Text("저장 결과 다시 확인")
                     }
                 }
+                val pendingInput = draft != null && !draft.range.matchesInput(draft.startText, draft.endText)
+                if (pendingInput) {
+                    Text("입력한 시간을 확인하고 ‘구간 적용’을 눌러 주세요.",
+                        color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
+                }
                 Button(
                     onClick = model::inspectBeforeSave,
-                    enabled = !model.busy && !model.blocked &&
+                    enabled = !model.busy && !model.blocked && !pendingInput && draft?.slider == null &&
                         session.items.any { it.status != ExtractionStatus.SAVED && it.outputUri == null },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     shape = CutShape,
@@ -300,7 +308,8 @@ fun ExtractionScreen(
                 ) {
                     Text("원래 시작·끝 시간을 유지하면 일부 구간을 재인코딩할 수 있습니다.")
                     val suggestions = model.fastSuggestions
-                    if (suggestions.isNotEmpty()) {
+                    val fastCount = model.fastSelectionCount
+                    if (fastCount > 0) {
                         session?.items?.forEachIndexed { index, item ->
                             suggestions[item.range.id]?.let { suggestion ->
                                 Text("구간 ${index + 1}", style = MaterialTheme.typography.titleSmall)
@@ -308,9 +317,12 @@ fun ExtractionScreen(
                             }
                         }
                         OutlinedButton(
-                            onClick = model::approveFastSuggestions,
+                            onClick = model::approveFastSelection,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        ) { Text("추천 적용 · ${model.fastSelectionCount}개 고속 저장") }
+                        ) {
+                            Text(if (suggestions.isEmpty()) "${fastCount}개 고속 저장"
+                                else "추천 적용 · ${fastCount}개 고속 저장")
+                        }
                         Text("고속 저장이 어려운 구간은 이후 다시 선택할 수 있습니다.")
                     }
                 }
@@ -375,27 +387,28 @@ private fun ExtractionPlayer(player: ExoPlayer) {
     }
 }
 
+private class ExtractionRangeDraft(val range: ExtractionRange) {
+    var startText by mutableStateOf(TrimInput.secondsText(range.startMs))
+    var endText by mutableStateOf(TrimInput.secondsText(range.endMs))
+    var slider by mutableStateOf<ClosedFloatingPointRange<Float>?>(null)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExtractionRangeEditor(model: ExtractionViewModel, selected: ExtractionItem?) {
+private fun ExtractionRangeEditor(
+    model: ExtractionViewModel,
+    selected: ExtractionItem?,
+    draft: ExtractionRangeDraft?,
+) {
     val palette = LocalCutPalette.current
     val session = model.session ?: return
-    if (selected == null) return
+    if (selected == null || draft == null) return
     val range = selected.range
     val canEdit = !model.busy && !model.blocked &&
         selected.status != ExtractionStatus.SAVED && selected.outputUri == null
-    var showManualInputs by rememberSaveable(range.id) { mutableStateOf(false) }
-    var startText by remember(range.id, range.startMs) {
-        mutableStateOf(TrimInput.secondsText(range.startMs))
-    }
-    var endText by remember(range.id, range.endMs) {
-        mutableStateOf(TrimInput.secondsText(range.endMs))
-    }
-    var selectedSlider by remember(range.id, range.startMs, range.endMs) {
-        mutableStateOf(range.startMs.toFloat()..range.endMs.toFloat())
-    }
-    val startMs = TrimInput.millisValue(startText)
-    val endMs = TrimInput.millisValue(endText)
+    var showManualInputs by rememberSaveable(session.sourceUri, range.id) { mutableStateOf(false) }
+    val startMs = TrimInput.millisValue(draft.startText)
+    val endMs = TrimInput.millisValue(draft.endText)
     val valid = startMs != null && endMs != null &&
         TrimInput.range(startMs, endMs, session.durationMs) != null &&
         (session.items.none { it.range.id != range.id &&
@@ -423,11 +436,15 @@ private fun ExtractionRangeEditor(model: ExtractionViewModel, selected: Extracti
             }
             SegmentOverview(session, range.id)
             RangeSlider(
-                value = selectedSlider,
-                onValueChange = { selectedSlider = it },
+                value = draft.slider ?: (range.startMs.toFloat()..range.endMs.toFloat()),
+                onValueChange = { draft.slider = it },
                 onValueChangeFinished = {
-                    if (canEdit) model.updateSegment(
-                        range.id, selectedSlider.start.toLong(), selectedSlider.endInclusive.toLong())
+                    val next = draft.slider
+                    // Once the gesture ends, only the persisted range drives the slider.
+                    draft.slider = null
+                    if (canEdit && next != null) {
+                        model.updateSegment(range.id, next.start.toLong(), next.endInclusive.toLong())
+                    }
                 },
                 valueRange = 0f..session.durationMs.toFloat(),
                 enabled = canEdit,
@@ -446,16 +463,16 @@ private fun ExtractionRangeEditor(model: ExtractionViewModel, selected: Extracti
                 val compactInputs = maxWidth < 400.dp || LocalDensity.current.fontScale >= 1.5f
                 if (compactInputs) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ExtractionTimeInput(startText, { startText = it.take(14) },
+                        ExtractionTimeInput(draft.startText, { draft.startText = it.take(14) },
                             "시작(초)", canEdit, Modifier.fillMaxWidth())
-                        ExtractionTimeInput(endText, { endText = it.take(14) },
+                        ExtractionTimeInput(draft.endText, { draft.endText = it.take(14) },
                             "종료(초)", canEdit, Modifier.fillMaxWidth())
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ExtractionTimeInput(startText, { startText = it.take(14) },
+                        ExtractionTimeInput(draft.startText, { draft.startText = it.take(14) },
                             "시작(초)", canEdit, Modifier.weight(1f))
-                        ExtractionTimeInput(endText, { endText = it.take(14) },
+                        ExtractionTimeInput(draft.endText, { draft.endText = it.take(14) },
                             "종료(초)", canEdit, Modifier.weight(1f))
                     }
                 }

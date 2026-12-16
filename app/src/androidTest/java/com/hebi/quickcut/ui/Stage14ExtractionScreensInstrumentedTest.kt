@@ -4,6 +4,11 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,11 +18,17 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -27,6 +38,10 @@ import com.hebi.quickcut.segments.ExtractionScreen
 import com.hebi.quickcut.segments.ExtractionViewModel
 import java.io.File
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -94,9 +109,11 @@ class Stage14ExtractionScreensInstrumentedTest {
     }
 
     @Test fun tabletAndLargeFontStillShowSegmentControls() {
+        lateinit var focus: FocusManager
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(860.dp, 640.dp))) {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(1.6f)) {
+                    focus = LocalFocusManager.current
                     QuickCutTheme {
                         Ui07aAppSafeSurface {
                             ExtractionScreen(model, onSelectVideo = {}, onBack = {})
@@ -111,6 +128,48 @@ class Stage14ExtractionScreensInstrumentedTest {
         compose.onNodeWithTag("ui04b-extraction-range-summary").performScrollTo().assertIsDisplayed()
         capture("stage14_extraction_tablet_largefont.png")
         capture("ui04b_extraction_largefont.png")
+
+        val end = compose.onAllNodes(hasSetTextAction())[1]
+        val save = compose.onNodeWithText("개별 저장 · 1개")
+        end.performScrollTo().assertIsDisplayed().performTextReplacement("0.05")
+        compose.onNodeWithText("구간 적용").assertIsNotEnabled()
+        save.assertIsNotEnabled()
+        end.performTextReplacement("0.5")
+        save.assertIsNotEnabled()
+        // Validation changes the height of the form. Let the IME release the
+        // viewport before scrolling from the end field back to the apply button.
+        compose.runOnIdle {
+            focus.clearFocus(force = true)
+            val window = compose.activity.window
+            WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
+        }
+        compose.waitUntil(10_000L) {
+            var hidden = false
+            compose.runOnUiThread {
+                hidden = ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == false
+            }
+            hidden
+        }
+        compose.waitForIdle()
+        // ForcedSize scales the tablet into a phone window. Invoke the displayed button's
+        // click action, then distinguish a rejected write from an incorrect save-button state.
+        compose.onNodeWithText("구간 적용").performScrollTo().assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
+        compose.runOnIdle {
+            assertNull(model.notice)
+            val applied = requireNotNull(model.selected).range
+            assertEquals(500L, applied.endMs)
+            assertEquals(applied, store.load()?.items?.single()?.range)
+        }
+        save.assertIsEnabled()
+        compose.runOnIdle {
+            val applied = requireNotNull(model.selected).range
+            assertFalse(model.updateSegment(applied.id, 0L, 50L))
+            assertEquals(applied, model.selected?.range)
+            assertEquals(applied, store.load()?.items?.single()?.range)
+            assertNotNull(model.notice)
+        }
     }
 
     private fun assertNarrowVerticalOrder() {

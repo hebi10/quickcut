@@ -10,10 +10,16 @@ data class ExtractionRange(
     val endMs: Long,
 ) {
     val durationMs: Long get() = endMs - startMs
+
+    internal fun matchesInput(start: String, end: String): Boolean =
+        TrimInput.millisValue(start) == startMs && TrimInput.millisValue(end) == endMs
 }
 
 object ExtractionPlanner {
     const val MAX_SEGMENTS = 30
+
+    internal fun fastSelectionIds(reviewedFast: Map<Long, Boolean>, suggestedIds: Set<Long>): Set<Long> =
+        reviewedFast.filter { (id, fast) -> fast || id in suggestedIds }.keys
 
     fun isValid(range: ExtractionRange, sourceDurationMs: Long): Boolean =
         sourceDurationMs >= TrimInput.MIN_DURATION_MS &&

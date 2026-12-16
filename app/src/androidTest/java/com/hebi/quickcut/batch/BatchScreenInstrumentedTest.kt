@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -75,6 +76,7 @@ class BatchScreenInstrumentedTest {
             composeRule.onNodeWithTag("guide-step-description").assertDoesNotExist()
             choose("batch-mode", "앞뒤 구간 자르기")
             composeRule.onNodeWithTag("batch-time-preset-5").performScrollTo().performClick()
+            composeRule.onNodeWithTag("batch-time-preset-5").assertIsSelected()
             composeRule.onNodeWithText("각 영상의 앞 5초와 뒤 5초를 자릅니다.")
                 .performScrollTo().assertExists()
             composeRule.onNodeWithTag("batch-leading-step-plus").performScrollTo().performClick()
@@ -118,6 +120,8 @@ class BatchScreenInstrumentedTest {
             composeRule.onNodeWithText("일괄 편집").assertExists()
             composeRule.onNodeWithTag("batch-mode").assertExists()
             composeRule.onNodeWithTag("ui04b-template-summary").assertExists()
+            composeRule.onNodeWithTag("batch-selection-count").assertExists()
+            composeRule.onNodeWithTag("batch-add-videos").assertIsEnabled()
             captureUi04b("ui04b_batch_setup.png")
             waitForTheme(expectLight = true)
             Ui07aVisualEvidence.capture("ui07a_light_batch.png")

@@ -48,7 +48,9 @@ internal fun reconnectSavedTimeline(
     val replacementGroup = timeline.clips.filter { it.uri == sourceUri || it.uri == replacementUri }
     validateSavedSource(replacementGroup, metadata)
     return timeline.copy(clips = timeline.clips.map {
-        if (it.uri == sourceUri) it.copy(uri = replacementUri) else it
+        if (it.uri == sourceUri || it.uri == replacementUri) {
+            it.copy(uri = replacementUri, sourceDurationMs = metadata.durationMs)
+        } else it
     })
 }
 

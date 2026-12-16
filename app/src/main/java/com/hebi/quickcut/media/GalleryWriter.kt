@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import android.provider.MediaStore
+import com.hebi.quickcut.editor.MediaStoreSingleExportAccess
 import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
@@ -276,14 +277,7 @@ class GalleryWriter(private val context: Context) {
                     val cleanupFailure = withContext(NonCancellable) {
                         withContext(Dispatchers.IO) {
                             runCatching {
-                                if (resolver.delete(uri, null, null) <= 0) {
-                                    // Zero may mean another cleanup already removed it.
-                                    // A null/failed query is not evidence of absence.
-                                    val absent = resolver.query(uri,
-                                        arrayOf(MediaStore.Video.Media._ID), null, null, null)
-                                        ?.use { !it.moveToFirst() } == true
-                                    if (!absent) throw IOException("미완성 출력 삭제를 확인할 수 없습니다.")
-                                }
+                                MediaStoreSingleExportAccess(context).removeCreatedPending(uri)
                             }.exceptionOrNull()
                         }
                     }
@@ -318,12 +312,7 @@ class GalleryWriter(private val context: Context) {
 
     private fun createPendingUri(outputBaseName: String?): Uri {
         val dateString = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        val basename = outputBaseName
-            ?.substringBeforeLast('.')
-            ?.replace(Regex("""[^\p{L}\p{N}._-]+"""), "_")
-            ?.take(56)
-            ?.trim('_', '.', ' ')
-            ?.takeIf { it.isNotBlank() }
+        val basename = outputBaseName?.let { videoNameStem(it) }?.takeIf { it.isNotBlank() }
         val name = (basename?.let { it + "_QuickCut_" } ?: "QuickCut_") +
             dateString + "_" + UUID.randomUUID().toString().take(6) + ".mp4"
         val values = ContentValues().apply {

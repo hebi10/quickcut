@@ -14,8 +14,10 @@ import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
@@ -52,17 +54,36 @@ class Stage17AudioScreensInstrumentedTest {
 
     @Test fun defaultFadeAndMutedAudioStatesProduceActualAndroidScreens() {
         val uri = Uri.fromFile(input).toString()
+        // This 8 s AAC tone spans more than 300 decode buffers. Its tail is not silent.
+        val measured = kotlinx.coroutines.runBlocking {
+            com.hebi.quickcut.media.AudioWaveformReader.read(
+                InstrumentationRegistry.getInstrumentation().targetContext, Uri.fromFile(input),
+                0L, 8_000L, bars = 96,
+            )
+        }
+        val peaks = requireNotNull(measured).peaks
+        check(peaks.size == 96 && peaks.takeLast(6).all { it > 0.01f }) {
+            "The final half-second of the reference tone must be represented"
+        }
         var clip by mutableStateOf(VideoClip(1, uri, 8_000, hasAudio = true))
+        var applied: Pair<AudioAdjustment, Boolean>? = null
         var theme by mutableStateOf(QuickCutThemeMode.LIGHT)
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, 640.dp))) {
                 QuickCutTheme(modeOverride = theme) {
                     Ui07aAppSafeSurface {
-                        AudioEditorScreen(clip = clip, onApply = { _, _ -> }, onCancel = {})
+                        AudioEditorScreen(clip = clip, onApply = { settings, muted ->
+                            applied = settings to muted
+                        }, onCancel = {})
                     }
                 }
             }
         }
+        compose.waitUntil(15_000L) {
+            compose.onAllNodesWithTag("audio-waveform").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("audio-waveform-range").performScrollTo().assertIsDisplayed()
+            .assertTextContains("00:08.0", substring = true)
         compose.onNodeWithText("원본 음량 · 100%").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("ui05a-audio-summary").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("audio-apply").assertIsDisplayed()
@@ -93,11 +114,28 @@ class Stage17AudioScreensInstrumentedTest {
         )
         compose.onNodeWithTag("audio-volume").assertIsNotEnabled()
         compose.onNodeWithTag("audio-mute-toggle").assertIsEnabled()
+        compose.onNodeWithTag("audio-current-volume").assertTextContains("음소거", substring = true)
         capture("stage17_audio_muted.png")
         compose.onNodeWithTag("audio-mute-toggle").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("audio-volume").performScrollTo().assertIsEnabled()
         compose.onNodeWithTag("audio-apply").assertIsEnabled()
+        compose.onNodeWithTag("audio-previous-volume").assertTextContains("음소거", substring = true)
+        compose.onNodeWithTag("audio-current-volume").assertTextContains("45%", substring = true)
+        compose.onNodeWithTag("audio-reset").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("audio-current-volume").assertTextContains("100%", substring = true)
+        compose.onNodeWithTag("audio-previous-fade-in").assertTextContains("00:01.0", substring = true)
+        compose.onNodeWithTag("audio-current-fade-in").assertTextContains("00:00.0", substring = true)
+        compose.onNodeWithTag("audio-current-fade-out").assertTextContains("00:00.0", substring = true)
+        compose.onNodeWithTag("audio-apply").performClick()
+        compose.runOnIdle {
+            check(applied == (AudioAdjustment.DEFAULT to false))
+            clip = VideoClip(4, uri, 8_000, hasAudio = false)
+        }
+        compose.onNodeWithTag("audio-no-track").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("audio-mute-toggle").assertIsNotEnabled()
+        compose.onNodeWithTag("audio-play-preview").assertIsNotEnabled()
+        compose.onNodeWithTag("audio-apply").assertIsNotEnabled()
     }
 
     @Test fun tabletLargeFontCanStillReachPinnedApplyButton() {

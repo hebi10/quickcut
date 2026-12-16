@@ -52,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -75,6 +76,7 @@ import com.hebi.quickcut.batch.BatchViewModel
 import com.hebi.quickcut.segments.ExtractionScreen
 import com.hebi.quickcut.segments.ExtractionViewModel
 import com.hebi.quickcut.editor.EditorViewModel
+import com.hebi.quickcut.editor.PickerOpenRequest
 import com.hebi.quickcut.editor.EditTimeline
 import com.hebi.quickcut.editor.TrimInput
 import com.hebi.quickcut.editor.OriginalAction
@@ -90,7 +92,10 @@ import com.hebi.quickcut.media.MediaOperationDiagnostics
 import com.hebi.quickcut.settings.QuickCutSettings
 import com.hebi.quickcut.settings.QuickCutThemeMode
 import com.hebi.quickcut.settings.QuickTrimSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.hebi.quickcut.editor.QuickCutPage
 
 @Composable
@@ -136,7 +141,10 @@ fun QuickCutApp(
     val inspectingExport = model.inspectingExport
     var dismissedRecoveryNotice by remember { mutableStateOf<String?>(null) }
     var confirmUnreadableSessionReset by rememberSaveable { mutableStateOf(false) }
-    var showExportCancelConfirmation by rememberSaveable { mutableStateOf(false) }
+    val exportingId = if (model.page == QuickCutPage.EXPORTING) {
+        ExportWorkMonitor.status.collectAsState().value?.id
+    } else null
+    var cancelTargetId by rememberSaveable(exportingId) { mutableStateOf<String?>(null) }
     var showSaveOptions by rememberSaveable { mutableStateOf(false) }
     val selectedSaveAction by remember(settings) { settings.observeOriginalAction() }
         .collectAsState(initial = settings.loadOriginalAction())
@@ -146,13 +154,10 @@ fun QuickCutApp(
     var selectedSaveDateMode by rememberSaveable {
         mutableStateOf(settings.loadSaveDate())
     }
-    var draftSaveDateMode by remember { mutableStateOf(selectedSaveDateMode) }
-    var selectedOutputQuality by remember { mutableStateOf(ExportQualitySettings()) }
-    var draftOutputQuality by remember { mutableStateOf(selectedOutputQuality) }
+    val saveOptions = rememberSaveOptionState(selectedSaveDateMode)
     val openSaveOptions: () -> Unit = {
         if (model.canStartExport && !inspectingExport) {
-            draftSaveDateMode = selectedSaveDateMode
-            draftOutputQuality = selectedOutputQuality
+            saveOptions.begin(selectedSaveDateMode)
             showSaveOptions = true
         }
     }
@@ -168,7 +173,7 @@ fun QuickCutApp(
     }
 
     val beginExportAfterReview: () -> Unit = {
-        model.inspectExport(selectedSaveAction, selectedSaveDateMode, selectedOutputQuality)
+        model.inspectExport(selectedSaveAction, selectedSaveDateMode, saveOptions.quality)
     }
     LaunchedEffect(model.needsReencodeConsent, model.page, model.timeline,
         model.isTrimInputValid, model.canStartExport) {
@@ -181,13 +186,14 @@ fun QuickCutApp(
         }
     }
     LaunchedEffect(model.page) {
+        if (model.page == QuickCutPage.IMPORTING) selectedGalleryUris = emptyList()
         if (model.page != QuickCutPage.EDITOR) {
             model.dismissExportReview()
             model.cancelExportInspection()
             showSaveOptions = false
         }
         if (model.page == QuickCutPage.PICKER || model.page == QuickCutPage.COMPLETED) {
-            selectedOutputQuality = ExportQualitySettings()
+            saveOptions.resetQuality()
         }
     }
     val originalActionLauncher = rememberLauncherForActivityResult(
@@ -195,19 +201,28 @@ fun QuickCutApp(
     ) { result ->
         model.onOriginalSystemResult(result.resultCode == Activity.RESULT_OK)
     }
-    LaunchedEffect(model.completedUri, model.originalActionStatus, lifecycleState, showBatch) {
+    LaunchedEffect(model.page, model.completedUri, model.originalActionStatus, lifecycleState, showBatch) {
         if (!showBatch && model.page == QuickCutPage.COMPLETED &&
             model.originalActionStatus == OriginalActionStatus.READY &&
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             try {
-                val output = model.completedUri ?: error("저장 결과를 확인할 수 없습니다.")
-                val request = OriginalMediaActions.prepareRequest(context,
-                    model.originalsFromSavedTimeline, output, model.originalAction)
+                val output = checkNotNull(model.originalApprovalOutput)
+                val sources = model.originalsFromSavedTimeline
+                val action = model.originalAction
+                val request = withContext(Dispatchers.IO) {
+                    OriginalMediaActions.prepareRequest(context, sources, listOf(output), action)
+                }
+                if (model.page != QuickCutPage.COMPLETED || model.originalApprovalOutput !== output ||
+                    model.originalActionStatus != OriginalActionStatus.READY || showBatch ||
+                    !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
                 model.markOriginalSystemPrompt()
                 originalActionLauncher.launch(request)
-            } catch (error: Exception) {
-                model.markOriginalUnsupported("편집 결과는 저장됐지만 원본은 삭제하지 않았습니다. " +
-                    (error.localizedMessage ?: "이 파일의 원본 처리가 지원되지 않습니다."))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: UnsupportedOperationException) {
+                model.markOriginalUnsupported(error.message ?: "원본 처리를 지원하지 않아 원본을 유지했습니다.")
+            } catch (_: Exception) {
+                model.markOriginalUnsupported("저장본 또는 원본 처리 권한을 확인할 수 없어 원본을 유지했습니다.")
             }
         }
     }
@@ -222,8 +237,7 @@ fun QuickCutApp(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            model.changeQuickMode(true)
-            model.importVideos(context, listOf(uri), quickDefaults = settings.loadQuick())
+            model.requestOpenFromPicker(context, PickerOpenRequest.Videos(listOf(uri), settings.loadQuick()))
         }
     }
     var replacementUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -232,8 +246,12 @@ fun QuickCutApp(
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
-            model.changeQuickMode(false)
-            model.importVideos(context, uris, append = model.page == QuickCutPage.EDITOR)
+            if (model.page == QuickCutPage.EDITOR) {
+                model.changeQuickMode(false)
+                model.importVideos(context, uris, append = true)
+            } else {
+                model.requestOpenFromPicker(context, PickerOpenRequest.Videos(uris))
+            }
         }
     }
     val batchPicker = rememberLauncherForActivityResult(
@@ -266,6 +284,31 @@ fun QuickCutApp(
             activeGuide = null
             previousGuideRoute = guideRoute
         }
+    }
+
+    model.pendingDraftReplacement?.let { request ->
+        AlertDialog(
+            onDismissRequest = model::dismissDraftReplacement,
+            title = { QuickCutDialogHeading("이전 편집을 교체할까요?") },
+            text = {
+                CutInfoSection(
+                    title = "따로 보관하지 않은 편집 내용이 있습니다",
+                    message = "새 작업을 열면 ‘이전 편집 이어서 진행’에 남아 있는 내용이 바뀝니다. " +
+                        "기존 작업을 남기려면 먼저 이전 편집을 열어 프로젝트로 보관해 주세요.",
+                    caution = true,
+                )
+            },
+            confirmButton = {
+                Button(onClick = { model.confirmDraftReplacement(context, request) },
+                    shape = CutShape) { Text("교체하고 열기") }
+            },
+            dismissButton = {
+                TextButton(onClick = model::dismissDraftReplacement,
+                    shape = CutShape) { Text("취소") }
+            },
+            containerColor = palette.panel,
+            shape = CutDialogShape,
+        )
     }
 
     if (showProjectSave) {
@@ -331,7 +374,7 @@ fun QuickCutApp(
         when (model.page) {
             QuickCutPage.EDITOR -> model.requestExit()
             QuickCutPage.EXPORTING -> if (!model.isFinalizing)
-                showExportCancelConfirmation = true
+                cancelTargetId = exportingId
             QuickCutPage.COMPLETED -> model.startNew()
             else -> Unit
         }
@@ -359,9 +402,8 @@ fun QuickCutApp(
                     )
                 },
                 onImport = { selections ->
-                    selectedGalleryUris = emptyList()
-                    model.changeQuickMode(false)
-                    model.importVideos(context, selections.map(android.net.Uri::parse))
+                    model.requestOpenFromPicker(context,
+                        PickerOpenRequest.Videos(selections.map(android.net.Uri::parse)))
                 },
                 onDismiss = { selectedGalleryUris = emptyList() },
                 onHelp = showGuide,
@@ -388,21 +430,17 @@ fun QuickCutApp(
                     showBatch = false
                 },
                 onHelp = showGuide,
-                onApproveOriginals = { sources, outputUri, action ->
-                    try {
-                        val request = OriginalMediaActions.prepareRequest(
-                            context = context,
-                            originalSources = sources,
-                            savedOutput = outputUri,
-                            action = action,
-                        )
-                        batchOriginalLauncher.launch(request)
-                    } catch (error: Exception) {
-                        batchModel.originalApprovalUnsupported(
-                            "편집 결과는 저장됐지만 원본은 삭제하지 않았습니다. " +
-                                (error.localizedMessage ?: "이 파일의 원본 처리가 지원되지 않습니다.")
-                        )
+                onApproveOriginals = { sources, outputs, action ->
+                    val request = withContext(Dispatchers.IO) {
+                        OriginalMediaActions.prepareRequest(context, sources, outputs, action)
                     }
+                    if (!showBatch || batchModel.originalStatus != OriginalActionStatus.READY ||
+                        batchModel.originalCandidates != sources || batchModel.outputsForConfirmation != outputs ||
+                        batchModel.performedOriginalAction != action ||
+                        !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        throw CancellationException("Original approval is no longer current")
+                    }
+                    batchOriginalLauncher.launch(request)
                 },
             )
         } else when (model.page) {
@@ -423,7 +461,7 @@ fun QuickCutApp(
                 onPreferences = { showLastSettings = true },
                 onLicenses = { showLicenses = true },
                 projects = model.savedProjects,
-                onOpenProject = { model.openProject(context, it) },
+                onOpenProject = { model.requestOpenFromPicker(context, PickerOpenRequest.Project(it)) },
                 onDeleteProject = model::deleteProject,
                 onGallery = {
                     galleryPicker.launch(
@@ -436,18 +474,12 @@ fun QuickCutApp(
             )
             QuickCutPage.IMPORTING -> ImportingStatus(onCancel = model::cancelImport)
             QuickCutPage.EDITOR -> {
-                Column(Modifier.fillMaxSize()) {
-                    TextButton(
-                        onClick = {
-                            projectName = model.savedProjects
-                                .firstOrNull { it.id == model.activeProjectId }?.title
-                                ?: "새 프로젝트"
-                            projectSaveError = null
-                            showProjectSave = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                            .heightIn(min = CutSizes.touchTarget),
-                    ) { Text("편집 내용 저장") }
+                val saveProject = {
+                    projectName = model.savedProjects.firstOrNull { it.id == model.activeProjectId }?.title
+                        ?: "새 프로젝트"
+                    projectSaveError = null
+                    showProjectSave = true
+                }
                 if (model.quickMode && model.timeline.clips.size == 1) {
                     QuickTrimScreen(
                         model = model,
@@ -456,11 +488,13 @@ fun QuickCutApp(
                         onDetailedEdit = { model.changeQuickMode(false) },
                         onSave = { beginExportAfterReview() },
                         onSaveOptions = openSaveOptions,
+                        originalAction = selectedSaveAction,
                         onFastSave = {
                             model.inspectExport(OriginalAction.KEEP, selectedSaveDateMode,
                                 ExportQualitySettings(), allowNearby = true)
                         },
                         onHelp = showGuide,
+                        onSaveProject = saveProject,
                     )
                 } else {
                     EditorScreen(
@@ -468,8 +502,8 @@ fun QuickCutApp(
                         addVideos = { picker.launch(arrayOf("video/*")) },
                         save = openSaveOptions,
                         onHelp = showGuide,
+                        onSaveProject = saveProject,
                     )
-                }
                 }
             }
             QuickCutPage.EXPORTING -> CenterStatus(
@@ -480,8 +514,8 @@ fun QuickCutApp(
                     "실제 저장 방식은 완료 후 표시합니다. 다른 앱을 사용하거나 화면을 꺼도 저장은 계속됩니다.") +
                     model.exportDiagnostics.explanation().let { if (it.isBlank()) "" else "\n\n$it" },
                 progress = if (model.isFinalizing) null else model.progressPercent,
-                onCancel = if (model.isFinalizing) null
-                    else { { showExportCancelConfirmation = true } },
+                onCancel = if (model.isFinalizing || exportingId == null) null
+                    else { { cancelTargetId = exportingId } },
             )
             QuickCutPage.COMPLETED -> CompletedScreen(
                 videoUri = model.completedUri?.toString(),
@@ -532,6 +566,7 @@ fun QuickCutApp(
     if (!ExportWorkMonitor.isRunning && (model.isRecoveringExport || model.exportRecoveryNotice?.let {
             model.hasUnresolvedExport || it != dismissedRecoveryNotice
         } == true)) {
+        var confirmSetAside by remember(model.canSetAsideFirstWrite) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = {
                 if (!model.isRecoveringExport && !model.hasUnresolvedExport)
@@ -558,6 +593,15 @@ fun QuickCutApp(
                         color = palette.secondaryText,
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    if (model.canSetAsideFirstWrite && !model.isRecoveringExport) {
+                        if (confirmSetAside) {
+                            Text("갤러리 파일을 만들기 전 중단된 첫 기록만 따로 보관합니다. 원본 영상과 편집 기록은 그대로 둡니다.")
+                        }
+                        TextButton(onClick = {
+                            if (confirmSetAside) model.setAsideFirstWrite() else confirmSetAside = true
+                        }) { Text(if (confirmSetAside) "확인하고 따로 보관" else "중단된 첫 기록 따로 보관") }
+                        if (confirmSetAside) TextButton(onClick = { confirmSetAside = false }) { Text("취소") }
+                    }
                 }
             },
             confirmButton = {
@@ -648,17 +692,16 @@ fun QuickCutApp(
                 if (action == OriginalAction.KEEP) settings.saveOriginalAction(action)
                 else if (action != selectedSaveAction) pendingOriginalAction = action
             },
-            dateMode = draftSaveDateMode,
-            onDateModeChange = { draftSaveDateMode = it },
+            dateMode = saveOptions.draftDate,
+            onDateModeChange = { saveOptions.draftDate = it },
             timeline = model.timeline,
-            outputQuality = draftOutputQuality,
-            onOutputQualityChange = { draftOutputQuality = it },
+            outputQuality = saveOptions.draftQuality,
+            onOutputQualityChange = { saveOptions.draftQuality = it },
             onHelp = showGuide,
             canSave = model.canStartExport && !inspectingExport,
             onSave = {
                 if (model.canStartExport && !inspectingExport) {
-                    selectedSaveDateMode = draftSaveDateMode
-                    selectedOutputQuality = draftOutputQuality
+                    selectedSaveDateMode = saveOptions.confirm()
                     showSaveOptions = false
                     beginExportAfterReview()
                 }
@@ -669,14 +712,14 @@ fun QuickCutApp(
         )
     }
 
-    if (showExportCancelConfirmation && model.page == QuickCutPage.EXPORTING) {
+    if (exportingId != null && cancelTargetId == exportingId) {
         ExportCancelDialog(
             canCancel = !model.isFinalizing,
             onCancel = {
-                showExportCancelConfirmation = false
-                model.cancelExport()
+                cancelTargetId = null
+                ExportWorkMonitor.cancel(exportingId)
             },
-            onDismiss = { showExportCancelConfirmation = false },
+            onDismiss = { cancelTargetId = null },
         )
     }
 
@@ -807,14 +850,14 @@ private fun LastSettingsDialog(
 ) {
     val palette = LocalCutPalette.current
     val initial = remember(settings) { settings.loadQuick() }
-    var headText by remember(initial) {
+    var headText by rememberSaveable(initial) {
         mutableStateOf((initial.leadingMs / 1_000.0).toString().removeSuffix(".0"))
     }
-    var tailText by remember(initial) {
+    var tailText by rememberSaveable(initial) {
         mutableStateOf((initial.trailingMs / 1_000.0).toString().removeSuffix(".0"))
     }
-    var mute by remember(initial) { mutableStateOf(initial.muteAudio) }
-    var chosenDate by remember(dateMode) { mutableStateOf(dateMode) }
+    var mute by rememberSaveable(initial) { mutableStateOf(initial.muteAudio) }
+    var chosenDate by rememberSaveable(dateMode) { mutableStateOf(dateMode) }
     fun timeValue(input: String): Long? =
         TrimInput.millisValue(input)?.takeIf { it <= 86_400_000L }
     val head = timeValue(headText)
@@ -890,6 +933,49 @@ private fun LastSettingsDialog(
         shape = CutDialogShape,
     )
 }
+
+// A rotation restores both the approved quality and any unconfirmed dialog edits.
+// Original-file permission is intentionally outside this state.
+internal class SaveOptionState(
+    date: SaveDateMode,
+    confirmed: ExportQualitySettings = ExportQualitySettings(),
+    draft: ExportQualitySettings = confirmed,
+) {
+    var draftDate by mutableStateOf(date)
+    var draftQuality by mutableStateOf(draft)
+    var quality by mutableStateOf(confirmed)
+        private set
+
+    fun begin(date: SaveDateMode) {
+        draftDate = date
+        draftQuality = quality
+    }
+
+    fun confirm(): SaveDateMode {
+        quality = draftQuality
+        return draftDate
+    }
+
+    fun resetQuality() {
+        quality = ExportQualitySettings()
+        draftQuality = quality
+    }
+}
+
+private val saveOptionSaver = listSaver<SaveOptionState, String>(
+    save = { listOf(it.draftDate.name) + it.quality.savedNames() + it.draftQuality.savedNames() },
+    restore = { values ->
+        if (values.size != 7) return@listSaver null
+        val date = SaveDateMode.entries.find { it.name == values[0] } ?: return@listSaver null
+        val confirmed = restoreQuality(values.subList(1, 4)) ?: return@listSaver null
+        val draft = restoreQuality(values.subList(4, 7)) ?: return@listSaver null
+        SaveOptionState(date, confirmed, draft)
+    },
+)
+
+@Composable
+internal fun rememberSaveOptionState(date: SaveDateMode): SaveOptionState =
+    rememberSaveable(saver = saveOptionSaver) { SaveOptionState(date) }
 
 @Composable
 internal fun RestoreRecoveryDialog(
@@ -1098,6 +1184,35 @@ internal fun CompletedScreen(
 
         Column(
             modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
+                .testTag("ui05b-completed-actions"),
+            verticalArrangement = Arrangement.spacedBy(CutSpacing.md),
+        ) {
+            Button(
+                onClick = onOpen,
+                enabled = videoUri != null,
+                modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
+                shape = CutShape,
+            ) {
+                Icon(CutIcons.Preview, contentDescription = null,
+                    modifier = Modifier.size(CutSizes.icon))
+                Spacer(Modifier.width(CutSpacing.sm))
+                Text("갤러리에서 열기", fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(
+                onClick = onShare,
+                enabled = videoUri != null,
+                modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
+                shape = CutShape,
+            ) {
+                Icon(CutIcons.Share, contentDescription = null,
+                    modifier = Modifier.size(CutSizes.icon))
+                Spacer(Modifier.width(CutSpacing.sm))
+                Text("영상 공유")
+            }
+        }
+
+        Column(
+            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
                 .background(palette.surface, CutPanelShape)
                 .border(1.dp, palette.border, CutPanelShape)
                 .padding(CutSpacing.lg)
@@ -1147,33 +1262,7 @@ internal fun CompletedScreen(
             }
         }
 
-        Column(
-            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
-                .testTag("ui05b-completed-actions"),
-            verticalArrangement = Arrangement.spacedBy(CutSpacing.md),
-        ) {
-            Button(
-                onClick = onOpen,
-                enabled = videoUri != null,
-                modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
-                shape = CutShape,
-            ) {
-                Icon(CutIcons.Preview, contentDescription = null,
-                    modifier = Modifier.size(CutSizes.icon))
-                Spacer(Modifier.width(CutSpacing.sm))
-                Text("갤러리에서 열기", fontWeight = FontWeight.SemiBold)
-            }
-            OutlinedButton(
-                onClick = onShare,
-                enabled = videoUri != null,
-                modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),
-                shape = CutShape,
-            ) {
-                Icon(CutIcons.Share, contentDescription = null,
-                    modifier = Modifier.size(CutSizes.icon))
-                Spacer(Modifier.width(CutSpacing.sm))
-                Text("영상 공유")
-            }
+        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
             OutlinedButton(
                 onClick = onNew,
                 modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.primaryButton),

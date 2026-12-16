@@ -47,8 +47,9 @@ class ExtractionViewModel(
     private var reviewedRanges: List<ExtractionItem>? = null
     internal var fastSuggestions by mutableStateOf<Map<Long, FastCutSuggestion>>(emptyMap())
         private set
-    internal val fastSelectionCount: Int
-        get() = reviewedFast.orEmpty().count { (id, fast) -> fast || id in fastSuggestions }
+    private val fastSelectionIds: Set<Long>
+        get() = ExtractionPlanner.fastSelectionIds(reviewedFast.orEmpty(), fastSuggestions.keys)
+    internal val fastSelectionCount: Int get() = fastSelectionIds.size
     private var unjournaledOutput: Pair<Long, String>? = null
 
     var session by mutableStateOf<ExtractionSession?>(null)
@@ -175,7 +176,10 @@ class ExtractionViewModel(
         val old = current.items.firstOrNull { it.range.id == id } ?: return false
         if (old.outputUri != null || old.status == ExtractionStatus.SAVED) return false
         val nextRanges = ExtractionPlanner.replace(current.items.map { it.range },
-            id, startMs, endMs, current.durationMs) ?: return false
+            id, startMs, endMs, current.durationMs) ?: run {
+            notice = "0.1초 이상이고 다른 구간과 중복되지 않도록 선택해 주세요. 이전 구간을 유지했습니다."
+            return false
+        }
         return runCatching {
             persist(current.copy(items = current.items.map { item ->
                 if (item.range.id == id) item.copy(
@@ -184,6 +188,8 @@ class ExtractionViewModel(
                 ) else item
             }))
             invalidateReview()
+        }.onFailure {
+            notice = "구간 변경을 기록하지 못해 이전 구간을 유지했습니다. 저장 공간을 확인해 주세요."
         }.isSuccess
     }
 
@@ -262,23 +268,24 @@ class ExtractionViewModel(
         startReviewed(allowReencode = true)
     }
 
-    internal fun approveFastSuggestions() {
-        if (!requiresReencodeApproval || fastSuggestions.isEmpty()) return
+    internal fun approveFastSelection() {
+        if (!requiresReencodeApproval || fastSelectionCount == 0) return
         requiresReencodeApproval = false
-        startReviewed(allowReencode = false, useSuggestions = true)
+        startReviewed(allowReencode = false, fastSelectionOnly = true)
     }
 
-    private fun startReviewed(allowReencode: Boolean, useSuggestions: Boolean = false) {
+    private fun startReviewed(allowReencode: Boolean, fastSelectionOnly: Boolean = false) {
         val snapshot = session ?: return
         val reviewed = reviewedRanges ?: return
         val fastMap = reviewedFast ?: return
-        val suggestions = if (useSuggestions) fastSuggestions else emptyMap()
-        val selected = if (useSuggestions) reviewed.filter {
-            fastMap[it.range.id] == true || it.range.id in suggestions
+        val suggestions = if (fastSelectionOnly) fastSuggestions else emptyMap()
+        val selected = if (fastSelectionOnly) {
+            val ids = fastSelectionIds
+            reviewed.filter { it.range.id in ids }
         } else reviewed
         if (exporting || blocked || ExportWorkMonitor.isRunning ||
             reviewed.any { row -> snapshot.items.none { it.range.id == row.range.id && it == row } } ||
-            selected.isEmpty() || (!allowReencode && !useSuggestions && fastMap.values.any { !it })
+            selected.isEmpty() || (!allowReencode && !fastSelectionOnly && fastMap.values.any { !it })
         ) {
             notice = "저장 구간 또는 실행 상태가 변경되었습니다. 다시 확인해 주세요."
             invalidateReview()

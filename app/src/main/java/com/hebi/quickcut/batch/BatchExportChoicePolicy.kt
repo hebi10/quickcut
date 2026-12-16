@@ -44,6 +44,9 @@ object BatchExportChoicePolicy {
             else -> BatchExportChoice.SKIP
         } }
 
+    fun fastChoices(files: List<BatchReviewedFile>): Map<String, BatchExportChoice> =
+        shortcutChoices(files, ExportMode.FAST_ONLY, adjustStarts = true)
+
     fun shortcutChoices(
         files: List<BatchReviewedFile>,
         exportMode: ExportMode,

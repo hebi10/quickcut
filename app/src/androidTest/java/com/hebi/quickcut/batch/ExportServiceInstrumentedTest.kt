@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import androidx.test.ext.junit.rules.ActivityScenarioRule
@@ -142,6 +143,8 @@ class ExportServiceInstrumentedTest {
             ExportWorkMonitor.begin(context, "이전 작업") {}
         }
         withContext(Dispatchers.Main) { ExportWorkMonitor.awaitReady(first) }
+        // Keep the actual PendingIntent token just as a notification listener can.
+        val previousStop = ExportWorkService.cancelAction(context, first)
         var nextCancelled = false
         val next = withContext(Dispatchers.Main) {
             ExportWorkMonitor.finish(first)
@@ -150,8 +153,11 @@ class ExportServiceInstrumentedTest {
         try {
             withContext(Dispatchers.Main) {
                 ExportWorkMonitor.awaitReady(next)
-                // Explicit stale extras model an already queued command. Reusing
-                // PendingIntent would update its extras to the next work ID.
+                val currentStop = ExportWorkService.cancelAction(context, next)
+                assertNotEquals(previousStop, currentStop)
+                assertEquals(currentStop, ExportWorkService.cancelAction(context, next))
+                previousStop.send()
+                // Also cover a stale service command already queued before the next job began.
                 context.startService(Intent(context, ExportWorkService::class.java)
                     .setAction("com.hebi.quickcut.CANCEL_EXPORT")
                     .putExtra(ExportWorkService.WORK_ID, first))
@@ -161,6 +167,8 @@ class ExportServiceInstrumentedTest {
             assertFalse("A prior notification must not cancel the following export", nextCancelled)
             assertEquals(next, ExportWorkMonitor.status.value?.id)
             assertTrue(serviceRunning(context))
+            ExportWorkService.cancelAction(context, next).send()
+            withTimeout(10_000L) { while (!withContext(Dispatchers.Main) { nextCancelled }) delay(25L) }
             withContext(Dispatchers.Main) { ExportWorkMonitor.finish(next) }
             assertServiceStops(context,
                 "A stale CANCEL startId must not keep the following completed service alive")

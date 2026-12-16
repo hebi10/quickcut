@@ -89,11 +89,60 @@ class SingleExportRecoveryTest {
         assertNull(journal.saved)
     }
 
+    @Test fun fullDiskDoesNotRequireRewritingACommittedRecordOrAConfirmedMissingUri() {
+        val journal = MemoryJournal(record).apply { writeFailure = IOException("ENOSPC") }
+        assertEquals(SingleExportRecoveryResult.Published(record),
+            SingleExportRecovery(journal, Output(SingleExportOutputState.VERIFIED)).recover(record))
+        journal.saved = record.copy(outputUri = null)
+        assertEquals(SingleExportRecoveryResult.RetryAllowed,
+            SingleExportRecovery(journal, Output()).recover(record))
+        assertNull(journal.saved)
+        assertEquals(SingleExportRecoveryResult.NothingToRecover,
+            SingleExportRecovery(journal, Output()).recover(record.copy(outputUri = null)))
+    }
+
+    @Test fun livePendingHandleCanBeCleanedEvenWhenThereIsNoSpaceForAnotherWrite() {
+        val journal = MemoryJournal(record.copy(outputUri = null)).apply { writeFailure = IOException("ENOSPC") }
+        val output = Output(SingleExportOutputState.OWNED_PENDING)
+        assertEquals(SingleExportRecoveryResult.RetryAllowed, SingleExportRecovery(journal, output).recover(record))
+        assertFalse(output.exists)
+        assertNull(journal.saved)
+    }
+
+    @Test fun livePublishedHandleMustBeDurableBeforeAdoption() {
+        val journal = MemoryJournal(record.copy(outputUri = null)).apply { writeFailure = IOException("ENOSPC") }
+        val recovery = SingleExportRecovery(journal, Output(SingleExportOutputState.VERIFIED))
+        assertTrue(recovery.recover(record) is SingleExportRecoveryResult.Blocked)
+        journal.writeFailure = null
+        assertEquals(SingleExportRecoveryResult.Published(record), recovery.recover(record))
+        assertEquals(record, journal.saved)
+    }
+
+    @Test fun liveHandleCannotReplaceAnUnreadableDifferentOrStillPresentOutput() {
+        val journal = MemoryJournal(record).apply { readFailure = IOException("broken") }
+        val recovery = SingleExportRecovery(journal, Output(SingleExportOutputState.VERIFIED))
+        val next = record.copy(outputUri = "content://media/external/video/media/43")
+        assertTrue(recovery.recover(next) is SingleExportRecoveryResult.Blocked)
+        journal.readFailure = null
+        assertTrue(recovery.recover(next) is SingleExportRecoveryResult.Blocked)
+        assertTrue(recovery.recover(record.copy(expectedAudio = false)) is SingleExportRecoveryResult.Blocked)
+        assertEquals(record, journal.saved)
+        assertEquals(SingleExportRecoveryResult.RetryAllowed, SingleExportRecovery(journal, Output()).recover(next))
+    }
+
+    @Test fun failedInspectionRetainsLiveUriForRestart() {
+        val journal = MemoryJournal(record.copy(outputUri = null))
+        val output = Output().apply { readFailure = IOException("provider unavailable") }
+        assertTrue(SingleExportRecovery(journal, output).recover(record) is SingleExportRecoveryResult.Blocked)
+        assertEquals(record, journal.saved)
+    }
+
     private class MemoryJournal(var saved: SingleExportSnapshot?) : SingleExportJournal {
+        var writeFailure: Exception? = null
         var readFailure: Exception? = null
         var clearFailure: Exception? = null
         override fun load(): SingleExportSnapshot? { readFailure?.let { throw it }; return saved }
-        override fun save(snapshot: SingleExportSnapshot) { saved = snapshot }
+        override fun save(snapshot: SingleExportSnapshot) { writeFailure?.let { throw it }; saved = snapshot }
         override fun clear() { clearFailure?.let { throw it }; saved = null }
     }
 

@@ -8,12 +8,12 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -28,11 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,21 +47,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -77,12 +72,19 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.hebi.quickcut.editor.TrimInput
-import com.hebi.quickcut.media.MediaReader
 import com.hebi.quickcut.editor.formatTime
+import com.hebi.quickcut.ui.ClipThumbnail
+import com.hebi.quickcut.ui.CutSmallShape
+import com.hebi.quickcut.ui.preciseTime
 import com.hebi.quickcut.ui.LocalCutPalette
 import com.hebi.quickcut.ui.CutShape
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+
+private fun segmentTime(ms: Long): String =
+    if (ms % 100L == 0L) formatTime(ms) else preciseTime(ms * 1_000L).removePrefix("00:")
+
+private val ExtractionItem.displayDurationMs: Long
+    get() = if (status == ExtractionStatus.SAVED) outputDurationMs ?: range.durationMs
+        else range.durationMs
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 @OptIn(ExperimentalMaterial3Api::class)
@@ -193,15 +195,19 @@ fun ExtractionScreen(
                 }
             }
         } else {
+            val draft = remember(session.sourceUri, selected?.range) {
+                selected?.let { ExtractionRangeDraft(it.range) }
+            }
+            val savedCount = session.items.count { it.status == ExtractionStatus.SAVED }
+            val remaining = session.items.size - savedCount
+            val pendingCount = session.items.count {
+                it.status != ExtractionStatus.SAVED && it.outputUri == null
+            }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("원본 영상", color = palette.secondaryText,
-                    style = MaterialTheme.typography.labelMedium)
                 Text(session.sourceName, color = palette.primaryText,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleSmall)
-                Text("원본 " + formatTime(session.durationMs) + " · 추출 구간 " +
-                    session.items.size + "개 · 총 " +
-                    formatTime(session.items.sumOf { it.range.durationMs }),
+                Text("원본 " + segmentTime(session.durationMs) + " · 추출 구간 ${session.items.size}개",
                     color = palette.secondaryText, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.testTag("extraction-session-summary"))
             }
@@ -216,7 +222,7 @@ fun ExtractionScreen(
                             ExtractionPlayer(player)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            ExtractionRangeEditor(model, selected)
+                            ExtractionRangeEditor(model, selected, draft)
                             ExtractionRows(model)
                         }
                     }
@@ -233,11 +239,15 @@ fun ExtractionScreen(
                                 style = MaterialTheme.typography.titleSmall)
                             ExtractionPlayer(player)
                         }
-                        ExtractionRangeEditor(model, selected)
+                        ExtractionRangeEditor(model, selected, draft)
                         ExtractionRows(model)
                     }
                 }
             }
+            Text("저장 완료 ${savedCount}개 · 남은 ${remaining}개",
+                color = if (remaining == 0) palette.success else palette.primaryText,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.testTag("extraction-save-summary"))
             if (model.importing || model.inspecting || model.recovering) {
                 Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -274,16 +284,23 @@ fun ExtractionScreen(
                         Text("저장 결과 다시 확인")
                     }
                 }
+                val pendingInput = draft != null && !draft.range.matchesInput(draft.startText, draft.endText)
+                if (pendingInput) {
+                    Text("입력한 시간을 확인하고 ‘구간 적용’을 눌러 주세요.",
+                        color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
+                }
                 Button(
                     onClick = model::inspectBeforeSave,
-                    enabled = !model.busy && !model.blocked &&
-                        session.items.any { it.status != ExtractionStatus.SAVED && it.outputUri == null },
+                    enabled = !model.busy && !model.blocked && !pendingInput && draft?.slider == null &&
+                        pendingCount > 0,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     shape = CutShape,
                 ) {
-                    Text("개별 저장 · ${session.items.count {
-                        it.status != ExtractionStatus.SAVED && it.outputUri == null
-                    }}개")
+                    Text(when {
+                        remaining == 0 -> "모든 구간 저장 완료"
+                        pendingCount == 0 -> "저장 결과 확인 필요"
+                        else -> "개별 저장 · ${pendingCount}개"
+                    })
                 }
             }
         }
@@ -300,7 +317,8 @@ fun ExtractionScreen(
                 ) {
                     Text("원래 시작·끝 시간을 유지하면 일부 구간을 재인코딩할 수 있습니다.")
                     val suggestions = model.fastSuggestions
-                    if (suggestions.isNotEmpty()) {
+                    val fastCount = model.fastSelectionCount
+                    if (fastCount > 0) {
                         session?.items?.forEachIndexed { index, item ->
                             suggestions[item.range.id]?.let { suggestion ->
                                 Text("구간 ${index + 1}", style = MaterialTheme.typography.titleSmall)
@@ -308,9 +326,12 @@ fun ExtractionScreen(
                             }
                         }
                         OutlinedButton(
-                            onClick = model::approveFastSuggestions,
+                            onClick = model::approveFastSelection,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        ) { Text("추천 적용 · ${model.fastSelectionCount}개 고속 저장") }
+                        ) {
+                            Text(if (suggestions.isEmpty()) "${fastCount}개 고속 저장"
+                                else "추천 적용 · ${fastCount}개 고속 저장")
+                        }
                         Text("고속 저장이 어려운 구간은 이후 다시 선택할 수 있습니다.")
                     }
                 }
@@ -375,27 +396,28 @@ private fun ExtractionPlayer(player: ExoPlayer) {
     }
 }
 
+private class ExtractionRangeDraft(val range: ExtractionRange) {
+    var startText by mutableStateOf(TrimInput.secondsText(range.startMs))
+    var endText by mutableStateOf(TrimInput.secondsText(range.endMs))
+    var slider by mutableStateOf<ClosedFloatingPointRange<Float>?>(null)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExtractionRangeEditor(model: ExtractionViewModel, selected: ExtractionItem?) {
+private fun ExtractionRangeEditor(
+    model: ExtractionViewModel,
+    selected: ExtractionItem?,
+    draft: ExtractionRangeDraft?,
+) {
     val palette = LocalCutPalette.current
     val session = model.session ?: return
-    if (selected == null) return
+    if (selected == null || draft == null) return
     val range = selected.range
     val canEdit = !model.busy && !model.blocked &&
         selected.status != ExtractionStatus.SAVED && selected.outputUri == null
-    var showManualInputs by rememberSaveable(range.id) { mutableStateOf(false) }
-    var startText by remember(range.id, range.startMs) {
-        mutableStateOf(TrimInput.secondsText(range.startMs))
-    }
-    var endText by remember(range.id, range.endMs) {
-        mutableStateOf(TrimInput.secondsText(range.endMs))
-    }
-    var selectedSlider by remember(range.id, range.startMs, range.endMs) {
-        mutableStateOf(range.startMs.toFloat()..range.endMs.toFloat())
-    }
-    val startMs = TrimInput.millisValue(startText)
-    val endMs = TrimInput.millisValue(endText)
+    var showManualInputs by rememberSaveable(session.sourceUri, range.id) { mutableStateOf(false) }
+    val startMs = TrimInput.millisValue(draft.startText)
+    val endMs = TrimInput.millisValue(draft.endText)
     val valid = startMs != null && endMs != null &&
         TrimInput.range(startMs, endMs, session.durationMs) != null &&
         (session.items.none { it.range.id != range.id &&
@@ -410,24 +432,28 @@ private fun ExtractionRangeEditor(model: ExtractionViewModel, selected: Extracti
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.fillMaxWidth().testTag("ui04b-extraction-range-summary"),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                FlowRow(Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("선택한 구간 ${session.items.indexOfFirst { it.range.id == range.id } + 1}",
                         style = MaterialTheme.typography.titleMedium, color = palette.primaryText)
-                    Text("길이 " + formatTime(range.durationMs),
+                    Text("길이 " + segmentTime(range.durationMs),
                         style = MaterialTheme.typography.titleSmall, color = palette.primaryText)
                 }
-                Text(formatTime(range.startMs) + " → " + formatTime(range.endMs),
+                Text(segmentTime(range.startMs) + " → " + segmentTime(range.endMs),
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodyMedium, color = palette.secondaryText)
             }
             SegmentOverview(session, range.id)
             RangeSlider(
-                value = selectedSlider,
-                onValueChange = { selectedSlider = it },
+                value = draft.slider ?: (range.startMs.toFloat()..range.endMs.toFloat()),
+                onValueChange = { draft.slider = it },
                 onValueChangeFinished = {
-                    if (canEdit) model.updateSegment(
-                        range.id, selectedSlider.start.toLong(), selectedSlider.endInclusive.toLong())
+                    val next = draft.slider
+                    // Once the gesture ends, only the persisted range drives the slider.
+                    draft.slider = null
+                    if (canEdit && next != null) {
+                        model.updateSegment(range.id, next.start.toLong(), next.endInclusive.toLong())
+                    }
                 },
                 valueRange = 0f..session.durationMs.toFloat(),
                 enabled = canEdit,
@@ -446,22 +472,22 @@ private fun ExtractionRangeEditor(model: ExtractionViewModel, selected: Extracti
                 val compactInputs = maxWidth < 400.dp || LocalDensity.current.fontScale >= 1.5f
                 if (compactInputs) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ExtractionTimeInput(startText, { startText = it.take(14) },
+                        ExtractionTimeInput(draft.startText, { draft.startText = it.take(14) },
                             "시작(초)", canEdit, Modifier.fillMaxWidth())
-                        ExtractionTimeInput(endText, { endText = it.take(14) },
+                        ExtractionTimeInput(draft.endText, { draft.endText = it.take(14) },
                             "종료(초)", canEdit, Modifier.fillMaxWidth())
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ExtractionTimeInput(startText, { startText = it.take(14) },
+                        ExtractionTimeInput(draft.startText, { draft.startText = it.take(14) },
                             "시작(초)", canEdit, Modifier.weight(1f))
-                        ExtractionTimeInput(endText, { endText = it.take(14) },
+                        ExtractionTimeInput(draft.endText, { draft.endText = it.take(14) },
                             "종료(초)", canEdit, Modifier.weight(1f))
                     }
                 }
             }
             if (!valid) {
-                Text("0.1초 이상, 원본 길이 이내의 중복되지 않는 구간을 입력해 주세요.",
+                Text("원본 안에서 0.1초 이상 선택해 주세요. 시작과 끝이 모두 같은 구간은 추가할 수 없습니다.",
                     color = palette.error, style = MaterialTheme.typography.bodySmall)
             }
             OutlinedButton(
@@ -497,87 +523,19 @@ private fun ExtractionTimeInput(
 @Composable
 private fun ExtractionRows(model: ExtractionViewModel) {
     val palette = LocalCutPalette.current
-    val context = LocalContext.current
     val session = model.session ?: return
     Column(
         Modifier.fillMaxWidth().testTag("extraction-rows"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("추출할 구간 (${session.items.size}개)",
                 color = palette.primaryText, style = MaterialTheme.typography.titleMedium)
-            Text("총 ${formatTime(session.items.sumOf { it.range.durationMs })}",
-                color = palette.secondaryText,
-                style = MaterialTheme.typography.bodySmall)
+            Text("총 " + segmentTime(session.items.sumOf { it.displayDurationMs }),
+                color = palette.secondaryText, style = MaterialTheme.typography.bodyMedium)
         }
         session.items.forEachIndexed { index, item ->
-            val selected = item.range.id == model.selectedId
-            Surface(
-                onClick = { model.selectRange(item.range.id) },
-                shape = CutShape,
-                color = if (selected) palette.accentMuted else palette.surface,
-                border = BorderStroke(1.dp,
-                    if (selected) palette.accent else palette.border),
-                enabled = !model.busy,
-            ) {
-                Row(Modifier.fillMaxWidth().padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ExtractionThumbnail(session.sourceUri, item.range.startMs)
-                    Column(Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("구간 ${index + 1}",
-                            color = palette.primaryText, fontWeight = FontWeight.SemiBold)
-                        Text(formatTime(item.range.startMs) + " → " +
-                            formatTime(item.range.endMs),
-                            color = palette.secondaryText, fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall, maxLines = 2)
-                        Text("길이 " + formatTime(item.range.durationMs),
-                            color = palette.primaryText,
-                            style = MaterialTheme.typography.bodySmall)
-                        Text(
-                            when (item.status) {
-                                ExtractionStatus.WAITING -> "저장 대기"
-                                ExtractionStatus.SAVING -> "저장 중"
-                                ExtractionStatus.SAVED -> "저장 완료"
-                                ExtractionStatus.FAILED -> item.message ?: "저장 실패 · 재시도 가능"
-                                ExtractionStatus.BLOCKED -> item.message ?: "저장 상태 확인 필요"
-                            },
-                            color = when (item.status) {
-                                ExtractionStatus.SAVED -> palette.success
-                                ExtractionStatus.FAILED -> palette.error
-                                ExtractionStatus.BLOCKED -> palette.warning
-                                else -> palette.secondaryText
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.testTag("ui04b-extraction-status-" + index),
-                        )
-                    }
-                    if (item.status == ExtractionStatus.SAVED && item.outputUri != null) {
-                        TextButton(onClick = {
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(Uri.parse(item.outputUri), "video/mp4")
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                })
-                            } catch (_: ActivityNotFoundException) {
-                                model.dismissNotice()
-                            } catch (_: SecurityException) {
-                                model.recoverOutputs()
-                            }
-                        }) { Text("열기") }
-                    } else if (item.status != ExtractionStatus.BLOCKED &&
-                        item.status != ExtractionStatus.SAVING &&
-                        session.items.size > 1) {
-                        IconButton(onClick = { model.removeSegment(item.range.id) },
-                            enabled = !model.busy) {
-                            Icon(CutIcons.Delete, contentDescription = "구간 ${index + 1} 제거",
-                                tint = palette.secondaryText)
-                        }
-                    }
-                }
-            }
+            ExtractionRow(model, session, item, index)
         }
         OutlinedButton(
             onClick = {
@@ -600,21 +558,118 @@ private fun ExtractionRows(model: ExtractionViewModel) {
 }
 
 @Composable
+private fun ExtractionRow(
+    model: ExtractionViewModel,
+    session: ExtractionSession,
+    item: ExtractionItem,
+    index: Int,
+) {
+    val palette = LocalCutPalette.current
+    val context = LocalContext.current
+    val active = item.range.id == model.selectedId
+    val canRemove = session.items.size > 1 && item.outputUri == null &&
+        (item.status == ExtractionStatus.WAITING || item.status == ExtractionStatus.FAILED)
+    Surface(
+        onClick = { model.selectRange(item.range.id) },
+        modifier = Modifier.fillMaxWidth().testTag("extraction-row-${item.range.id}")
+            .semantics { selected = active },
+        shape = CutShape,
+        color = if (active) palette.accentMuted else palette.surface,
+        border = BorderStroke(1.dp, if (active) palette.accent else palette.border),
+        enabled = !model.busy,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ClipThumbnail(
+                    uri = session.sourceUri,
+                    timeMs = item.range.startMs,
+                    modifier = Modifier.size(76.dp, 52.dp).clip(CutSmallShape)
+                        .semantics { contentDescription = "구간 시작 장면 미리보기" },
+                    exact = true,
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (active) {
+                            Icon(CutIcons.Check, contentDescription = null, tint = palette.primaryText,
+                                modifier = Modifier.size(18.dp))
+                        }
+                        Text("구간 ${index + 1}", color = palette.primaryText,
+                            style = MaterialTheme.typography.titleSmall)
+                    }
+                    val lengthLabel = if (item.displayDurationMs == item.range.durationMs) "길이" else "저장본"
+                    Text(lengthLabel + " " + segmentTime(item.displayDurationMs),
+                        color = palette.primaryText, style = MaterialTheme.typography.bodySmall)
+                }
+                if (item.status == ExtractionStatus.SAVED && item.outputUri != null) {
+                    TextButton(onClick = {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(item.outputUri), "video/mp4")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            })
+                        } catch (_: ActivityNotFoundException) {
+                            model.dismissNotice()
+                        } catch (_: SecurityException) {
+                            model.recoverOutputs()
+                        }
+                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("열기") }
+                } else if (canRemove) {
+                    IconButton(onClick = { model.removeSegment(item.range.id) },
+                        enabled = !model.busy && !model.blocked,
+                        modifier = Modifier.size(48.dp)) {
+                        Icon(CutIcons.Delete, contentDescription = "구간 ${index + 1} 제거",
+                            tint = palette.secondaryText)
+                    }
+                }
+            }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val rangeLabel = if (item.displayDurationMs == item.range.durationMs) "" else "요청 "
+                Text(rangeLabel + segmentTime(item.range.startMs) + " → " + segmentTime(item.range.endMs),
+                    color = palette.secondaryText, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall)
+                Text(
+                    when (item.status) {
+                        ExtractionStatus.WAITING -> "저장 대기"
+                        ExtractionStatus.SAVING -> "저장 중"
+                        ExtractionStatus.SAVED -> "저장 완료"
+                        ExtractionStatus.FAILED -> item.message ?: "저장 실패 · 재시도 가능"
+                        ExtractionStatus.BLOCKED -> item.message ?: "저장 상태 확인 필요"
+                    },
+                    color = when (item.status) {
+                        ExtractionStatus.SAVED -> palette.success
+                        ExtractionStatus.FAILED -> palette.error
+                        ExtractionStatus.BLOCKED -> palette.warning
+                        else -> palette.secondaryText
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("ui04b-extraction-status-" + index),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SegmentOverview(session: ExtractionSession, selectedId: Long) {
     val palette = LocalCutPalette.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("구간 타임라인", color = palette.secondaryText,
             style = MaterialTheme.typography.bodySmall)
         BoxWithConstraints(
-            Modifier.fillMaxWidth().height(26.dp).background(palette.border, CutShape)
+            Modifier.fillMaxWidth().height(26.dp).clip(CutShape).background(palette.border)
         ) {
             val duration = session.durationMs.toFloat().coerceAtLeast(1f)
-            session.items.forEach { item ->
+            // Overlapping ranges must never cover the active one.
+            session.items.sortedBy { it.range.id == selectedId }.forEach { item ->
                 val left = item.range.startMs / duration
-                val widthFraction = item.range.durationMs / duration
+                val width = (maxWidth * (item.range.durationMs / duration)).coerceAtLeast(1.dp)
                 Box(
-                    Modifier.offset(x = maxWidth * left)
-                        .width(maxWidth * widthFraction)
+                    Modifier.offset(x = (maxWidth * left).coerceAtMost(maxWidth - width))
+                        .width(width)
                         .fillMaxHeight()
                         .background(if (item.range.id == selectedId) palette.accent
                             else palette.secondaryAccent.copy(alpha = 0.48f))
@@ -624,32 +679,5 @@ private fun SegmentOverview(session: ExtractionSession, selectedId: Long) {
         Text("진하게 표시된 범위가 현재 선택한 구간입니다. 겹친 구간도 각각 저장합니다.",
             color = palette.secondaryText,
             style = MaterialTheme.typography.bodySmall)
-    }
-}
-
-@Composable
-private fun ExtractionThumbnail(sourceUri: String, startMs: Long) {
-    val palette = LocalCutPalette.current
-    val context = LocalContext.current
-    val image by produceState<android.graphics.Bitmap?>(null, sourceUri, startMs) {
-        value = withContext(Dispatchers.IO) {
-            MediaReader.thumbnail(context.applicationContext, Uri.parse(sourceUri), startMs)
-        }
-    }
-    if (image != null) {
-        Image(
-            bitmap = requireNotNull(image).asImageBitmap(),
-            contentDescription = "구간 시작 장면 미리보기",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(width = 74.dp, height = 44.dp),
-        )
-    } else {
-        Box(
-            Modifier.size(width = 74.dp, height = 44.dp).background(palette.border),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(CutIcons.Play, contentDescription = null,
-                tint = palette.secondaryAccent)
-        }
     }
 }

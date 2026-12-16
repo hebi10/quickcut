@@ -22,6 +22,36 @@ class BatchExportChoicePolicyTest {
         )
     }
 
+    @Test fun onlyTheSameLiveReviewMayKeepChoicesOrMethod() {
+        val first = file(1)
+        val review = BatchExportOverview(1, 0, 1, 0, emptyList(), emptyList(), emptyList(),
+            emptyList(), listOf(first))
+        review.selection.choices.value = mapOf(first.uri to BatchExportChoice.SKIP)
+        review.selection.method.value = BatchReviewMethod.FAST
+        val next = file(2, false)
+        val another = review.copy(reviewedFiles = listOf(next))
+        assertEquals(mapOf(next.uri to BatchExportChoice.EXACT), another.selection.choices.value)
+        assertEquals(BatchReviewMethod.FILES, another.selection.method.value)
+        val rechecked = review.copy()
+        assertEquals(BatchExportChoice.RECOMMENDED, rechecked.selection.choices.value[first.uri])
+        assertEquals(BatchReviewMethod.FILES, rechecked.selection.method.value)
+        assertEquals(BatchExportChoice.SKIP, review.selection.choices.value[first.uri])
+        assertEquals(BatchReviewMethod.FAST, review.selection.method.value)
+    }
+
+    @Test fun directCopyDoesNotRequireAnAdjustmentToOfferFastOnly() {
+        val direct = file(1, false).copy(fastAvailable = true)
+        val encode = file(2, false).copy(reencodeRequired = true)
+        val files = listOf(direct, encode)
+        val choices = BatchExportChoicePolicy.fastChoices(files)
+        assertEquals(mapOf(direct.uri to BatchExportChoice.EXACT, encode.uri to BatchExportChoice.SKIP), choices)
+        val result = BatchExportChoicePolicy.resolve(files, choices)!!
+        assertSame(direct.requested, result.first().timeline)
+        assertNull(result.last().timeline)
+        assertEquals(0, BatchExportChoicePolicy.fastChoices(List(250) { file(it, false) })
+            .values.count { it != BatchExportChoice.SKIP })
+    }
+
     @Test fun refusedRecommendationRequiresExplicitExactReviewAndKeepsOriginalInterval() {
         val refused = file(1).copy(reencodeRequired = true)
         assertEquals(false, refused.canRecommend)

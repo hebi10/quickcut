@@ -7,17 +7,20 @@ import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.activity.result.IntentSenderRequest
+import com.hebi.quickcut.editor.MediaStoreSingleExportAccess
 import com.hebi.quickcut.editor.OriginalAction
+import com.hebi.quickcut.editor.SingleExportSnapshot
+import com.hebi.quickcut.editor.verifiedOutputUris
 
 /**
- * Only produces a system-owned confirmation request. It NEVER deletes anything directly.
+ * Call off Main. Only produces a system-owned confirmation request, never deletes directly.
  * Unsupported/cloud/document-provider URIs fail closed, leaving every original untouched.
  */
 object OriginalMediaActions {
     fun prepareRequest(
         context: Context,
         originalSources: List<String>,
-        savedOutput: Uri,
+        savedOutputs: List<SingleExportSnapshot>,
         action: OriginalAction,
     ): IntentSenderRequest {
         require(action != OriginalAction.KEEP) { "원본 유지 상태에서는 삭제 요청을 생성할 수 없습니다." }
@@ -51,12 +54,27 @@ object OriginalMediaActions {
             ) {
                 throw UnsupportedOperationException("원본 미디어를 식별할 수 없어 삭제하지 않았습니다.")
             }
-            if (uri == savedOutput) {
-                throw IllegalStateException("내보낸 영상이 원본 삭제 대상에 포함되어 있습니다.")
-            }
             uri
         }.distinct()
 
+        val access = MediaStoreSingleExportAccess(context)
+        val outputUris = verifiedOutputUris(savedOutputs, access::inspect)
+        // MediaStore may expose the same row under external and external_primary.
+        val outputIds = outputUris.map {
+            val uri = Uri.parse(it)
+            // The app may still be able to open its own trashed video by URI.
+            val available = context.contentResolver.query(uri,
+                arrayOf(MediaStore.Video.Media.IS_TRASHED, MediaStore.Video.Media.IS_PENDING),
+                null, null, null)?.use { row ->
+                row.moveToFirst() && !row.isNull(0) && row.getInt(0) == 0 &&
+                    !row.isNull(1) && row.getInt(1) == 0
+            }
+            check(available == true) { "갤러리에 저장된 영상을 확인할 수 없어 원본을 유지했습니다." }
+            ContentUris.parseId(uri)
+        }.toSet()
+        check(mediaUris.none { ContentUris.parseId(it) in outputIds }) {
+            "내보낸 영상이 원본 삭제 대상에 포함되어 있습니다."
+        }
         val pending = when (action) {
             OriginalAction.KEEP -> error("원본 유지 상태에서 삭제 요청이 발생했습니다.")
             OriginalAction.TRASH -> MediaStore.createTrashRequest(

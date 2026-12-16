@@ -6,6 +6,11 @@ on:
       - ".github/workflows/qc-project-store-focused.yml"
       - "app/src/main/java/com/hebi/quickcut/editor/ProjectStore.kt"
       - "app/src/main/java/com/hebi/quickcut/editor/EditorSessionStore.kt"
+      - "app/src/main/java/com/hebi/quickcut/editor/SingleExport*.kt"
+      - "app/src/main/java/com/hebi/quickcut/editor/MediaStoreSingleExportAccess.kt"
+      - "app/src/main/java/com/hebi/quickcut/media/GalleryWriter.kt"
+      - "app/src/androidTest/java/com/hebi/quickcut/editor/SingleExportRecoveryInstrumentedTest.kt"
+      - "app/src/androidTest/java/com/hebi/quickcut/media/PendingCleanupInstrumentedTest.kt"
       - "app/src/main/java/com/hebi/quickcut/editor/EditorViewModel.kt"
       - "app/src/main/java/com/hebi/quickcut/ui/ProjectGallery.kt"
       - "app/src/main/java/com/hebi/quickcut/ui/QuickCutApp.kt"
@@ -78,6 +83,13 @@ jobs:
             -g 60 -keyint_min 60 -sc_threshold 0 \
             -c:a aac -b:a 64k -shortest \
             app/src/androidTest/assets/quickcut_keyframes.mp4
+          ffmpeg -hide_banner -loglevel error -y \
+            -f lavfi -i color=c=blue:s=320x240:r=30 \
+            -f lavfi -i sine=frequency=440:sample_rate=44100 \
+            -t 3 -c:v libx264 -preset ultrafast -pix_fmt yuv420p \
+            -c:a aac -b:a 64k -shortest \
+            -metadata creation_time=2021-01-01T00:00:00Z \
+            app/src/androidTest/assets/quickcut_fixture.mp4
       - name: Compile application and instrumentation APKs
         run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable emulator KVM
@@ -100,7 +112,7 @@ jobs:
           disable-animations: true
           script: >-
             gradle --no-daemon :app:connectedDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.editor.ProjectStoreInstrumentedTest,com.hebi.quickcut.ui.Stage13ReferenceScreensInstrumentedTest
+            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.editor.ProjectStoreInstrumentedTest,com.hebi.quickcut.ui.Stage13ReferenceScreensInstrumentedTest,com.hebi.quickcut.editor.SingleExportRecoveryInstrumentedTest,com.hebi.quickcut.media.PendingCleanupInstrumentedTest
       - name: Preserve scoped instrumentation XML
         if: always()
         uses: actions/upload-artifact@v4

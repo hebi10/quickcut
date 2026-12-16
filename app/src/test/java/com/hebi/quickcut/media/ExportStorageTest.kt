@@ -1,11 +1,30 @@
 package com.hebi.quickcut.media
 
+import com.hebi.quickcut.editor.EditTimeline
+import com.hebi.quickcut.editor.VideoClip
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExportStorageTest {
+    @Test fun spaceForOneSuggestionDoesNotAuthorizeAnotherOrTheFullLengthExport() {
+        val timeline = EditTimeline(listOf(
+            VideoClip(1, "content://video/1", 20_000, 3_000, 17_000),
+        ))
+        val shorter = requireNotNull(FastCutSuggestion.create(timeline, listOf(4_000L to 16_000L)))
+        val longer = requireNotNull(FastCutSuggestion.createOutwardUs(timeline, 2_000_000L to 18_000_000L))
+        val assessment = ExportAssessment(false, "", suggestion = shorter, lessTrimSuggestion = longer,
+            spaceShortage = true)
+        val available = assessment.withAvailableSuggestions(setOf(shorter))
+        assertFalse(available.allows(null))
+        assertTrue(available.allows(shorter))
+        assertFalse(available.allows(longer))
+        assertTrue(available.copy(spaceShortage = false).allows(null))
+        assertFalse(assessment.withAvailableSuggestions(emptySet()).allows(shorter))
+        assertEquals(timeline, shorter.requested)
+    }
+
     @Test
     fun directCurrentDateExportAllocatesOnlyOneGalleryFile() {
         val required = ExportStoragePolicy.requirements(100_000_000L, directWrite = true, sharedVolume = true)

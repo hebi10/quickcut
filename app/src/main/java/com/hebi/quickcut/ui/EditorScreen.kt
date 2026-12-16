@@ -5,7 +5,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,24 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CallSplit
-import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.Crop
-import androidx.compose.material.icons.outlined.TextFields
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Reorder
-import androidx.compose.material.icons.outlined.Undo
-import androidx.compose.material.icons.outlined.Redo
-import androidx.compose.material.icons.outlined.VolumeOff
-import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,12 +47,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -78,11 +61,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -118,13 +103,28 @@ private data class ActionItem(
 private val actions = listOf(
     ActionItem("trim", "자르기", CutIcons.Trim),
     ActionItem("split", "분할", CutIcons.Split),
-    ActionItem("delete", "삭제", CutIcons.Delete),
     ActionItem("move", "순서", CutIcons.Reorder),
     ActionItem("mute", "음소거", CutIcons.Mute),
     ActionItem("crop", "비율·크롭", CutIcons.Crop),
     ActionItem("audio", "오디오", CutIcons.Volume),
     ActionItem("text", "텍스트", CutIcons.Text),
+    ActionItem("delete", "삭제", CutIcons.Delete),
 )
+
+/** Keep whole rows on screen, including the final action, at the user's text size. */
+internal object EditorToolLayout {
+    fun columns(contentWidth: Dp, fontScale: Float): Int {
+        val itemWidth = 68.dp * fontScale.coerceAtLeast(1f)
+        val gap = CutSpacing.xs
+        fun fits(count: Int) = contentWidth >= itemWidth * count.toFloat() + gap * (count - 1).toFloat()
+        return when {
+            fits(8) -> 8
+            fits(4) -> 4
+            fits(2) -> 2
+            else -> 1
+        }
+    }
+}
 
 @OptIn(UnstableApi::class, ExperimentalApi::class)
 @Composable
@@ -133,12 +133,14 @@ fun EditorScreen(
     addVideos: () -> Unit,
     save: () -> Unit,
     onHelp: (String) -> Unit = {},
+    onSaveProject: (() -> Unit)? = null,
 ) {
     val palette = LocalCutPalette.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val player = remember(context) { CompositionPlayer.Builder(context.applicationContext).build() }
     var showTrim by rememberSaveable { mutableStateOf(false) }
+    val stripState = rememberSaveableStateHolder()
     var showMove by rememberSaveable { mutableStateOf(false) }
     var showDelete by rememberSaveable { mutableStateOf(false) }
     var showCrop by rememberSaveable { mutableStateOf(false) }
@@ -345,14 +347,11 @@ fun EditorScreen(
             canRedo = model.canRedo,
             canSave = model.canStartExport,
             onHelp = { onHelp("editor") },
+            onSaveProject = onSaveProject,
         )
-        FirstVisitGuideBanner("editor", onHelp)
-        previewFailure?.let { message ->
-            PreviewRecoveryNotice(message, onRetry = retryPreview)
-        }
         if (model.timeline.isEmpty) {
             Column(
-                Modifier.fillMaxSize().padding(24.dp),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -376,168 +375,99 @@ fun EditorScreen(
             val keyboardVisible = keyboardInset > 0
             // IME resize must not replace the focused field with another layout's instance.
             val layoutHeight = maxHeight + with(density) { keyboardInset.toDp() }
-            val compactHeight = layoutHeight < 480.dp
-            val wide = availableWidth >= 840.dp &&
-                availableWidth / density.fontScale >= 700.dp && !compactHeight
-            val selected = selectedClip
+            val compactLandscape = availableWidth >= 500.dp && layoutHeight < 480.dp
+            val wide = availableWidth >= 840.dp && availableWidth / density.fontScale >= 700.dp &&
+                !compactLandscape
+            val toolsScroll = rememberScrollState()
+            LaunchedEffect(showTrim, previewFailure) {
+                if (showTrim || previewFailure != null) toolsScroll.scrollTo(0)
+            }
 
-            when {
-                compactHeight -> {
-                    Column(Modifier.fillMaxSize()) {
-                        Row(Modifier.weight(1f).fillMaxWidth()) {
-                            PreviewPanel(
-                                player = player,
-                                playing = previewPlaying,
-                                timelineDuration = model.timeline.totalDurationMs,
-                                currentPosition = model.playPositionMs,
-                                onPlay = onPlay,
-                                onSeek = onSeek,
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
-                                compact = true,
-                            )
-                            Column(
-                                Modifier.width(if (availableWidth < 600.dp) 128.dp else 160.dp).fillMaxHeight()
-                                    .background(palette.surface, CutPanelShape).verticalScroll(rememberScrollState())
-                                    .padding(6.dp),
-                            ) {
-                                ToolButtons(
-                                    selected = selected,
-                                    model = model,
-                                    onAction = onAction,
-                                    vertical = true,
-                                    showTrim = showTrim,
-                                )
-                                if (showTrim && selected != null) {
-                                    TrimEditor(selected, trimStartText, trimEndText, onTrimDraftChange,
-                                        model::trimSelected, model::beginTrim,
-                                        model::finishTrim, model::setTrimInputValidity, model::snapTrim)
-                                }
+            val strip: @Composable (Boolean) -> Unit = { hint ->
+                // Zoom and horizontal scroll survive opening the keyboard or a clip tool.
+                stripState.SaveableStateProvider("editor-timeline") {
+                    TimelineStrip(
+                        timeline = model.timeline,
+                        selectedId = model.selectedId,
+                        playheadMs = model.playPositionMs,
+                        onSelect = onSelect,
+                        onMove = onClipMoved,
+                        onTrim = onClipTrimmed,
+                        onTrimStart = model::beginTrim,
+                        onTrimEnd = model::finishTrim,
+                        showHint = hint,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            val controls: @Composable (Modifier) -> Unit = { modifier ->
+                Column(modifier.background(palette.surface)) {
+                    previewFailure?.let { PreviewRecoveryNotice(it, onRetry = retryPreview) }
+                    if (!wide && !keyboardVisible) {
+                        strip(!compactLandscape && !showTrim && layoutHeight >= 480.dp)
+                    }
+                    if (showTrim && selectedClip != null) {
+                        TrimEditor(
+                            selectedClip, trimStartText, trimEndText, onTrimDraftChange,
+                            model::trimSelected, model::beginTrim, model::finishTrim,
+                            model::setTrimInputValidity, model::snapTrim,
+                            onClose = { onAction("trim") },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = CutSpacing.md),
+                        )
+                    }
+                    ToolButtons(selectedClip, model, onAction, showTrim)
+                    FirstVisitGuideBanner("editor", onHelp)
+                }
+            }
+            val renderPreview: @Composable (Modifier) -> Unit = { modifier ->
+                PreviewPanel(
+                    player = player,
+                    playing = previewPlaying,
+                    timelineDuration = model.timeline.totalDurationMs,
+                    currentPosition = model.playPositionMs,
+                    onPlay = onPlay,
+                    onSeek = onSeek,
+                    modifier = modifier,
+                    compact = compactLandscape || layoutHeight < 540.dp,
+                )
+            }
+
+            val minimumPreview = 120.dp + 74.dp * density.fontScale.coerceAtLeast(1f)
+            if (wide || compactLandscape) {
+                // A short landscape window cannot fit a timeline *under* the preview.
+                // Put it in the scrollable tool pane. Tablets keep the full-width strip.
+                val paneWidth = if (wide) 336.dp else minOf(360.dp, availableWidth * 0.48f)
+                Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth().weight(1f)) {
+                        BoxWithConstraints(
+                            Modifier.weight(1f).fillMaxHeight().padding(horizontal = CutSpacing.sm),
+                        ) {
+                            val height = maxOf(maxHeight, minimumPreview)
+                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                renderPreview(Modifier.fillMaxWidth().height(height))
                             }
                         }
-                        TimelineStrip(
-                            timeline = model.timeline,
-                            selectedId = model.selectedId,
-                            playheadMs = model.playPositionMs,
-                            onSelect = onSelect,
-            onMove = onClipMoved,
-            onTrim = onClipTrimmed,
-            onTrimStart = model::beginTrim,
-            onTrimEnd = model::finishTrim,
-                            showHint = false,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 130.dp),
-                        )
+                        controls(Modifier.width(paneWidth).fillMaxHeight().verticalScroll(toolsScroll))
                     }
+                    if (wide && !keyboardVisible) strip(true)
                 }
-                wide -> {
-                    Column(Modifier.fillMaxSize()) {
-                        Row(Modifier.weight(1f).fillMaxWidth()) {
-                            PreviewPanel(
-                                player = player,
-                                playing = previewPlaying,
-                                timelineDuration = model.timeline.totalDurationMs,
-                                currentPosition = model.playPositionMs,
-                                onPlay = onPlay,
-                                onSeek = onSeek,
-                                modifier = Modifier.weight(1f).fillMaxHeight().padding(16.dp),
-                                compact = false,
-                            )
-                            Column(
-                                Modifier.width(310.dp).fillMaxHeight()
-                                    .background(palette.surface, CutPanelShape)
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(14.dp),
-                            ) {
-                                selected?.let {
-                                    Text("선택 클립", color = palette.secondaryAccent, fontSize = 12.sp)
-                                    Spacer(Modifier.height(8.dp))
-                                    Text("클립 " + (model.timeline.clips.indexOf(it) + 1),
-                                        color = palette.primaryText,
-                                        fontWeight = FontWeight.SemiBold)
-                                    Text(formatTime(it.durationMs), color = palette.secondaryAccent)
-                                }
-                                Spacer(Modifier.height(12.dp))
-                                ToolButtons(
-                                    selected = selected,
-                                    model = model,
-                                    onAction = onAction,
-                                    vertical = true,
-                                    showTrim = showTrim,
-                                )
-                                if (showTrim && selected != null) {
-                                    Spacer(Modifier.height(8.dp))
-                                    TrimEditor(selected, trimStartText, trimEndText, onTrimDraftChange,
-                                        model::trimSelected, model::beginTrim,
-                                        model::finishTrim, model::setTrimInputValidity, model::snapTrim)
-                                }
-                            }
-                        }
-                        TimelineStrip(
-                            timeline = model.timeline,
-                            selectedId = model.selectedId,
-                            playheadMs = model.playPositionMs,
-                            onSelect = onSelect,
-            onMove = onClipMoved,
-            onTrim = onClipTrimmed,
-            onTrimStart = model::beginTrim,
-            onTrimEnd = model::finishTrim,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 155.dp),
-                        )
+            } else {
+                // Let secondary operations scroll before the video or trim handles collapse.
+                val scrollTogether = layoutHeight < minimumPreview + 180.dp
+                val previewReserve = if (showTrim) minimumPreview else maxOf(228.dp, minimumPreview)
+                val controlsHeight = if (keyboardVisible) maxHeight
+                    else maxOf(180.dp, maxHeight - previewReserve)
+                val scroll = Modifier.verticalScroll(toolsScroll)
+                Column(Modifier.fillMaxSize().then(if (scrollTogether) scroll else Modifier)) {
+                    val previewSize = when {
+                        keyboardVisible -> Modifier.height(0.dp).clipToBounds()
+                        scrollTogether -> Modifier.height(minimumPreview)
+                        else -> Modifier.weight(1f)
                     }
-                }
-                else -> {
-                    val inputScroll = rememberScrollState()
-                    Column(Modifier.fillMaxSize().then(
-                        if (keyboardVisible || showTrim) Modifier.verticalScroll(inputScroll)
-                        else Modifier,
-                    )) {
-                        PreviewPanel(
-                            player = player,
-                            playing = previewPlaying,
-                            timelineDuration = model.timeline.totalDurationMs,
-                            currentPosition = model.playPositionMs,
-                            onPlay = onPlay,
-                            onSeek = onSeek,
-                            modifier = (if (keyboardVisible) Modifier.height(0.dp).clipToBounds()
-                                else if (showTrim) Modifier.height(220.dp)
-                                else Modifier.weight(1f))
-                                .fillMaxWidth().padding(horizontal = 12.dp),
-                            compact = false,
-                        )
-                        TimelineStrip(
-                            timeline = model.timeline,
-                            selectedId = model.selectedId,
-                            playheadMs = model.playPositionMs,
-                            onSelect = onSelect,
-            onMove = onClipMoved,
-            onTrim = onClipTrimmed,
-            onTrimStart = model::beginTrim,
-            onTrimEnd = model::finishTrim,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 148.dp),
-                        )
-                        ToolButtons(
-                            selected = selected,
-                            model = model,
-                            onAction = onAction,
-                            vertical = false,
-                            showTrim = showTrim,
-                        )
-                        if (showTrim && selected != null) {
-                            TrimEditor(
-                                selected,
-                                trimStartText,
-                                trimEndText,
-                                onTrimDraftChange,
-                                model::trimSelected,
-                                model::beginTrim,
-                                model::finishTrim,
-                                model::setTrimInputValidity,
-                                model::snapTrim,
-                                modifier = Modifier.fillMaxWidth()
-                                    .background(palette.surface, CutPanelShape)
-                                    .padding(horizontal = 14.dp),
-                            )
-                        }
-                    }
+                    renderPreview(previewSize.fillMaxWidth().padding(horizontal = CutSpacing.sm))
+                    val toolSize = if (scrollTogether) Modifier
+                        else Modifier.heightIn(max = controlsHeight).then(scroll)
+                    controls(Modifier.fillMaxWidth().then(toolSize))
                 }
             }
         }
@@ -615,14 +545,16 @@ private fun EditorHeader(
     canUndo: Boolean,
     canRedo: Boolean,
     canSave: Boolean,
-    onHelp: () -> Unit = {},
+    onHelp: () -> Unit,
+    onSaveProject: (() -> Unit)?,
 ) {
     val palette = LocalCutPalette.current
     BoxWithConstraints(Modifier.fillMaxWidth()
         .background(palette.surface)
         .padding(horizontal = CutSpacing.sm)) {
-        val compactHeader = maxWidth < 500.dp ||
-            (LocalDensity.current.fontScale >= 1.5f && maxWidth < 700.dp)
+        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val extraNarrow = maxWidth / fontScale < 230.dp
+        val singleRow = maxWidth >= (if (onSaveProject == null) 460.dp else 590.dp) * fontScale
         val historyActions: @Composable () -> Unit = {
             IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(48.dp)) {
                 Icon(CutIcons.Undo, contentDescription = "실행 취소")
@@ -634,34 +566,62 @@ private fun EditorHeader(
                 Icon(CutIcons.Add, contentDescription = "영상 추가")
             }
         }
+        val projectButton: @Composable () -> Unit = {
+            if (onSaveProject != null) {
+                TextButton(
+                    onClick = onSaveProject,
+                    shape = CutShape,
+                    contentPadding = PaddingValues(horizontal = CutSpacing.sm),
+                    modifier = Modifier.heightIn(min = CutSizes.touchTarget)
+                        .testTag("editor-save-project"),
+                ) {
+                    Text("편집 내용 저장", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        val videoButton: @Composable () -> Unit = {
+            Button(
+                onClick = onSave, enabled = canSave,
+                modifier = Modifier.heightIn(min = CutSizes.touchTarget),
+                shape = CutShape,
+                contentPadding = PaddingValues(horizontal = CutSpacing.md),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.accent, contentColor = palette.onAccent,
+                ),
+            ) {
+                Text("영상 저장", style = MaterialTheme.typography.labelLarge)
+            }
+        }
         Column {
             Row(Modifier.fillMaxWidth().heightIn(min = CutSizes.appBar),
                 verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                IconButton(onClick = onBack, modifier = Modifier.size(CutSizes.touchTarget)) {
                     Icon(CutIcons.Back, contentDescription = "편집 종료")
                 }
                 Text("상세 편집", color = palette.primaryText,
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f))
-                if (!compactHeader) historyActions()
-                IconButton(onClick = onHelp, modifier = Modifier.size(48.dp)
+                if (singleRow) {
+                    historyActions()
+                    projectButton()
+                }
+                IconButton(onClick = onHelp, modifier = Modifier.size(CutSizes.touchTarget)
                     .testTag("editor-help")) {
                     Icon(CutIcons.Info, contentDescription = "상세 편집 사용법")
                 }
-                Button(onClick = onSave, enabled = canSave,
-                    modifier = Modifier.heightIn(min = 48.dp), shape = CutShape,
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent, contentColor = palette.onAccent,
-                    )) {
-                    Text("영상 저장", style = MaterialTheme.typography.labelLarge)
-                }
+                if (!extraNarrow) videoButton()
             }
-            if (compactHeader) {
-                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically) {
+            if (!singleRow) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     historyActions()
+                    Spacer(Modifier.weight(1f))
+                    if (!extraNarrow) projectButton()
+                }
+                if (extraNarrow) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { projectButton() }
+                        videoButton()
+                    }
                 }
             }
         }
@@ -782,122 +742,73 @@ private fun ToolButtons(
     selected: VideoClip?,
     model: EditorViewModel,
     onAction: (String) -> Unit,
-    vertical: Boolean,
     showTrim: Boolean,
 ) {
     val palette = LocalCutPalette.current
-    val disabledReason = when {
-        selected == null -> "타임라인에서 클립을 먼저 선택해 주세요."
-        !model.canSplitSelected -> "분할은 클립의 시작·끝이 아닌 위치에서 사용할 수 있습니다."
-        !selected.hasAudio -> "이 클립에는 소리가 없어 오디오 도구를 사용할 수 없습니다."
+    val canSplit = model.canSplitSelected
+    val hint = when {
+        selected == null -> "타임라인에서 편집할 클립을 선택하세요."
+        selected.durationUs < TrimInput.MIN_DURATION_MS * 2_000L ->
+            "분할하려면 클립이 0.2초 이상이어야 합니다."
+        !canSplit -> "분할하려면 재생선을 선택한 클립 안쪽으로 옮기세요."
+        !selected.hasAudio -> "원본에 소리가 없어 오디오를 조절할 수 없습니다."
         else -> null
     }
-    if (vertical) {
-        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text("편집 도구", color = palette.primaryText,
-                style = MaterialTheme.typography.titleMedium)
-            disabledReason?.let { reason ->
-                Text(reason, color = palette.secondaryText,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("editor-tool-hint"))
-            }
-            selected?.let {
-                Text("클립 " + (model.timeline.clips.indexOf(it) + 1) +
-                    " · " + formatTime(it.durationMs),
-                    color = palette.primaryText,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.testTag("ui04a-selected-clip"))
-                Text(if (it.muted) "원본 소리: 음소거" else "원본 소리: 유지",
-                    color = palette.secondaryText, fontSize = 12.sp)
-            }
-            actions.forEach { item ->
-                val active = item.key == "trim" && showTrim
-                val enabled = selected != null && (item.key != "split" || model.canSplitSelected) &&
-                    (item.key != "audio" || selected.hasAudio)
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
-                        .background(if (active) palette.accentMuted else palette.panel, CutShape)
-                        .border(1.dp, if (active) palette.accent else palette.border, CutShape)
-                        .clip(CutShape).testTag("editor-tool-${item.key}")
-                        .clickable(enabled = enabled) { onAction(item.key) }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(
-                        if (item.key == "mute" && selected?.muted == true)
-                            CutIcons.Volume else item.icon,
-                        contentDescription = null,
-                        tint = if (!enabled) palette.mutedText
-                            else if (active) palette.secondaryAccent else palette.primaryText,
-                        modifier = Modifier.size(CutSizes.icon),
-                    )
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = CutSpacing.sm)) {
+        val scale = LocalDensity.current.fontScale
+        val columns = EditorToolLayout.columns(maxWidth, scale)
+        val stackSummary = maxWidth / scale < 280.dp
+        Column(Modifier.fillMaxWidth().padding(vertical = CutSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(CutSpacing.xs)) {
+            if (selected != null) {
+                val clipNumber = model.timeline.clips.indexOfFirst { it.id == selected.id } + 1
+                val clipLabel: @Composable () -> Unit = {
                     Text(
-                        if (item.key == "mute" && selected?.muted == true)
-                            "소리 복원" else item.text,
-                        color = if (enabled) palette.primaryText else palette.mutedText,
-                        fontSize = 14.sp,
+                        "선택 클립 " + clipNumber + " · " + formatTime(selected.durationMs),
+                        style = MaterialTheme.typography.titleSmall, color = palette.primaryText,
+                        modifier = Modifier.testTag("ui04a-selected-clip"),
                     )
                 }
-            }
-        }
-    } else {
-        Column(Modifier.fillMaxWidth()) {
-            Column(
-                Modifier.fillMaxWidth()
-                    .padding(horizontal = CutSpacing.md, vertical = CutSpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(CutSpacing.xs),
-            ) {
-                Text("편집 도구", color = palette.primaryText,
-                    style = MaterialTheme.typography.titleSmall)
-                disabledReason?.let { reason ->
-                    Text(reason, color = palette.secondaryText,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag("editor-tool-hint"))
+                val audioLabel: @Composable () -> Unit = {
+                    val sound = when {
+                        !selected.hasAudio -> "원본 소리 없음"
+                        selected.muted -> "원본 소리 음소거"
+                        else -> "원본 소리 유지"
+                    }
+                    Text(sound, style = MaterialTheme.typography.labelMedium,
+                        color = palette.secondaryText, modifier = Modifier.testTag("editor-clip-audio"))
                 }
-                selected?.let {
-                    Text("클립 " + (model.timeline.clips.indexOf(it) + 1) +
-                        " · " + formatTime(it.durationMs),
-                        color = palette.primaryText,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.testTag("ui04a-selected-clip"))
-                    Text(if (it.muted) "원본 소리: 음소거" else "원본 소리: 유지",
-                        color = palette.secondaryText,
-                        style = MaterialTheme.typography.labelSmall)
-                }
-            }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val fitAllTools = maxWidth >= 720.dp && LocalDensity.current.fontScale < 1.5f
-                if (fitAllTools) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().background(palette.surface)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        actions.forEach { item ->
-                            ToolTile(item, selected, model, onAction, showTrim,
-                                modifier = Modifier.weight(1f))
-                        }
+                val summary = Modifier.fillMaxWidth().padding(horizontal = CutSpacing.xs)
+                if (stackSummary) {
+                    Column(summary) {
+                        clipLabel()
+                        audioLabel()
                     }
                 } else {
-                    Column {
-                        Text("도구를 좌우로 밀어 더 보기", color = palette.secondaryText,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = CutSpacing.md))
-                        Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .background(palette.surface)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        actions.forEach { item ->
-                            ToolTile(item, selected, model, onAction, showTrim,
-                                modifier = Modifier.width(70.dp))
+                    Row(summary, verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(CutSpacing.sm)) {
+                        Box(Modifier.weight(1f)) { clipLabel() }
+                        audioLabel()
+                    }
+                }
+            }
+            hint?.let {
+                Text(it, color = palette.secondaryText,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = CutSpacing.xs).testTag("editor-tool-hint"))
+            }
+            actions.chunked(columns).forEach { group ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CutSpacing.xs)) {
+                    group.forEach { action ->
+                        val enabled = selected != null && when (action.key) {
+                            "split" -> canSplit
+                            "audio", "mute" -> selected.hasAudio
+                            else -> true
                         }
-                        }
+                        ToolTile(
+                            item = action, enabled = enabled, muted = selected?.muted == true,
+                            showTrim = showTrim, onAction = onAction, modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -908,45 +819,34 @@ private fun ToolButtons(
 @Composable
 private fun ToolTile(
     item: ActionItem,
-    selected: VideoClip?,
-    model: EditorViewModel,
-    onAction: (String) -> Unit,
+    enabled: Boolean,
+    muted: Boolean,
     showTrim: Boolean,
+    onAction: (String) -> Unit,
     modifier: Modifier,
 ) {
     val palette = LocalCutPalette.current
-    val active = item.key == "trim" && showTrim
-    val enabled = selected != null && (item.key != "split" || model.canSplitSelected) &&
-                    (item.key != "audio" || selected.hasAudio)
+    val restoreSound = item.key == "mute" && muted
+    val active = enabled && ((item.key == "trim" && showTrim) || restoreSound)
+    val icon = if (restoreSound) CutIcons.Volume else item.icon
+    val label = if (restoreSound) "소리 복원" else item.text
+    val foreground = if (enabled) palette.primaryText else palette.mutedText
     Column(
-        modifier = modifier.heightIn(min = 74.dp)
-            .background(if (active) palette.accentMuted else palette.surface, CutShape)
-            .border(1.dp, if (active) palette.accent else palette.border, CutShape)
-            .clip(CutShape).testTag("editor-tool-${item.key}")
-            .clickable(enabled = enabled) { onAction(item.key) }
-            .padding(horizontal = 3.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.Center,
+        modifier = modifier.heightIn(min = CutSizes.touchTarget)
+            .clip(CutShape)
+            .background(if (active) palette.accentMuted else Color.Transparent)
+            .testTag("editor-tool-${item.key}")
+            .semantics {
+                if (item.key == "trim" || item.key == "mute") selected = active
+            }
+            .clickable(enabled = enabled, role = Role.Button) { onAction(item.key) }
+            .padding(horizontal = 2.dp, vertical = CutSpacing.xs),
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            if (item.key == "mute" && selected?.muted == true)
-                CutIcons.Volume else item.icon,
-            contentDescription = null,
-            tint = if (!enabled) palette.mutedText
-                else if (active) palette.secondaryAccent else palette.primaryText,
-            modifier = Modifier.size(CutSizes.icon),
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            if (item.key == "mute" && selected?.muted == true)
-                "소리 복원" else item.text,
-            color = if (!enabled) palette.mutedText
-                else if (active) palette.secondaryAccent else palette.primaryText,
-            fontSize = 11.sp,
-            lineHeight = 13.sp,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-        )
+        Icon(icon, contentDescription = null, tint = foreground, modifier = Modifier.size(CutSizes.icon))
+        Text(label, color = foreground, style = MaterialTheme.typography.labelMedium,
+            textAlign = TextAlign.Center)
     }
 }
 
@@ -961,6 +861,7 @@ private fun TrimEditor(
     onEndTrim: () -> Unit,
     onValidityChange: (Boolean) -> Unit,
     onSnap: (VideoClip, Long, Long) -> Boolean,
+    onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalCutPalette.current
@@ -974,10 +875,13 @@ private fun TrimEditor(
     }
     val valid = TrimInput.selectedRange(startText, endText, clip.sourceDurationMs) != null
     SideEffect { onValidityChange(valid) }
-    Column(modifier.background(palette.surface, CutPanelShape).padding(vertical = 8.dp)) {
-        Text("자르기 범위", color = palette.primaryText,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold)
+    Column(modifier.padding(bottom = CutSpacing.sm)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("자르기 범위", color = palette.primaryText,
+                style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = onClose, shape = CutShape,
+                modifier = Modifier.heightIn(min = CutSizes.touchTarget)) { Text("접기") }
+        }
         RangeSlider(
             value = clip.startMs.toFloat()..clip.endMs.toFloat(),
             onValueChange = { range ->
@@ -995,11 +899,22 @@ private fun TrimEditor(
             enabled = clip.sourceDurationMs >= TrimInput.MIN_DURATION_MS,
             modifier = Modifier.fillMaxWidth().testTag("detailed-trim-range"),
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("시작 " + formatTime(clip.startMs), color = palette.secondaryText,
-                style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
-            Text("끝 " + formatTime(clip.endMs), color = palette.secondaryText,
-                style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val time: @Composable (String, Long) -> Unit = { label, millis ->
+                Text(label + " " + formatTime(millis), color = palette.secondaryText,
+                    style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+            }
+            if (maxWidth / LocalDensity.current.fontScale < 260.dp) {
+                Column {
+                    time("시작", clip.startMs)
+                    time("끝", clip.endMs)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    time("시작", clip.startMs)
+                    time("끝", clip.endMs)
+                }
+            }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val changeStart: (String) -> Unit = {

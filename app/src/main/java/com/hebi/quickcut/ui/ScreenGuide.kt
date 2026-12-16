@@ -42,7 +42,7 @@ internal object QuickCutGuides {
     val all = listOf(
         GuideContent("home", "홈", "어떤 영상을 편집할지 선택하는 첫 화면입니다.", listOf(
             GuideStep("빠른 자르기", "영상 1개에서 원하는 앞뒤 구간만 남기고 새 MP4로 저장합니다."),
-            GuideStep("다른 편집 도구", "도구 탭에서 상세 편집, 일괄 편집, 여러 구간 추출을 선택할 수 있습니다."),
+            GuideStep("다른 편집 도구", "홈에서 일괄 편집이나 상세 편집을 바로 열 수 있습니다. 여러 구간 추출은 도구 탭에서 선택하세요."),
             GuideStep("프로젝트와 영상", "프로젝트 저장은 편집 내용을 보관하고, 영상 저장은 갤러리에 MP4를 만듭니다."),
         )),
         GuideContent("projects", "프로젝트", "나중에 다시 편집할 내용을 관리합니다.", listOf(

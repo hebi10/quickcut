@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -35,18 +37,30 @@ class TimelineStripInstrumentedTest {
             VideoClip(id, "content://missing-thumbnail/$id", duration)
         }))
         var selectedId by mutableStateOf<Long?>(null)
+        var playheadMs by mutableStateOf(0L)
         var trimStarted = false
         var trimEnded = false
         composeRule.setContent {
             QuickCutTheme {
-                TimelineStrip(timeline, selectedId, playheadMs = 0L,
+                TimelineStrip(timeline, selectedId, playheadMs = playheadMs,
                     onSelect = { selectedId = it },
                     onMove = { id, delta -> timeline = timeline.move(id, delta) },
                     onTrim = { id, start, end -> timeline = timeline.updateRange(id, start, end) },
                     onTrimStart = { trimStarted = true }, onTrimEnd = { trimEnded = true })
             }
         }
-        composeRule.onNodeWithText("00:01.0").assertIsDisplayed()
+        val first = composeRule.onNode(hasClickAction() and hasText("00:01.0"))
+        first.assertIsDisplayed().performClick()
+        first.assertIsSelected()
+        val marker = composeRule.onNodeWithTag("ui04a-playhead-1", useUnmergedTree = true)
+        marker.assertIsDisplayed()
+        assertTrue("The start marker must stay inside the clip, clear of its trim grip",
+            marker.fetchSemanticsNode().boundsInRoot.left > first.fetchSemanticsNode().boundsInRoot.left)
+        composeRule.runOnIdle { playheadMs = 1_000L }
+        first.assertIsSelected()
+        marker.assertDoesNotExist()
+        composeRule.onNodeWithTag("ui04a-playhead-2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("−").assertIsNotEnabled()
         composeRule.onNodeWithText("00:10.9").assertDoesNotExist()
         composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(99)
         composeRule.onNodeWithText("00:10.9").assertIsDisplayed().performClick()
@@ -55,6 +69,15 @@ class TimelineStripInstrumentedTest {
         composeRule.onNodeWithTag("ui04a-trim-end-100", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("+").performClick()
         composeRule.onNodeWithText("확대 2배").assertIsDisplayed()
+        repeat(3) { composeRule.onNodeWithText("+").performClick() }
+        composeRule.onNodeWithText("확대 16배").assertIsDisplayed()
+        composeRule.onNodeWithText("+").assertIsNotEnabled()
+        repeat(3) { composeRule.onNodeWithText("−").performClick() }
+        composeRule.onNodeWithText("확대 2배").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(100L, selectedId)
+            assertEquals(10_900L, timeline.clips.last().durationMs)
+        }
         composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(99)
         composeRule.onNode(hasClickAction() and hasText("00:10.9")).performTouchInput {
             down(Offset(4f, centerY))

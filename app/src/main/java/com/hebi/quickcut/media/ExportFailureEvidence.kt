@@ -87,6 +87,11 @@ internal data class ExportFailureEvidence(
 }
 
 internal fun exportFailureMessage(error: Throwable): String {
+    if (ExportFailureEvidence.boundedCauses(error).any { cause ->
+            cause.message?.let { it.contains("ENOSPC") || it.contains("No space left on device", ignoreCase = true) } == true
+        }) {
+        return "저장 공간이 부족합니다. 공간을 확보한 뒤 이전 저장 결과를 확인하고 다시 시도해 주세요."
+    }
     val evidence = ExportFailureEvidence.capture(error)
     return when {
         evidence?.media3ErrorCode == 2006 ->

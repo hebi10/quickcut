@@ -20,8 +20,12 @@ import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -89,6 +93,8 @@ class Stage14ExtractionScreensInstrumentedTest {
         assertNarrowVerticalOrder()
         compose.onNodeWithText("선택 구간 미리보기").performScrollTo().assertIsDisplayed()
         capture("stage14_extraction_one.png")
+        compose.onNodeWithContentDescription("구간 1 제거").assertDoesNotExist()
+        compose.onNodeWithTag("extraction-save-summary").assertTextContains("남은 1개", substring = true)
         compose.runOnIdle {
             val duration = requireNotNull(model.session).durationMs
             model.addSegment(duration / 3)
@@ -106,6 +112,17 @@ class Stage14ExtractionScreensInstrumentedTest {
         compose.runOnIdle { theme = QuickCutThemeMode.DARK }
         compose.onNodeWithText("추출할 구간 (3개)").performScrollTo().assertIsDisplayed()
         Ui07aVisualEvidence.capture("ui07a_dark_extraction.png")
+        compose.waitUntil(15_000L) {
+            compose.onAllNodesWithTag("clip-thumbnail-frame", useUnmergedTree = true)
+                .fetchSemanticsNodes().size == 3
+        }
+        compose.onNodeWithTag("extraction-save-summary").assertTextContains("남은 3개", substring = true)
+        compose.onNodeWithTag("extraction-row-3").assertIsSelected()
+        compose.onNodeWithContentDescription("구간 1 제거").assertIsEnabled()
+        compose.onNodeWithTag("extraction-row-1").performScrollTo().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
+        compose.onNodeWithTag("extraction-row-1").assertIsSelected()
+        compose.runOnIdle { assertEquals(1L, model.selected?.range?.id) }
     }
 
     @Test fun tabletAndLargeFontStillShowSegmentControls() {

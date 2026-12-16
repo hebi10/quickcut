@@ -85,9 +85,19 @@ class BatchRecoveryUiInstrumentedTest {
             }
             compose.waitUntil(30_000L) { !vm.isImporting && vm.files.size == 1 }
             compose.runOnIdle { check(vm.files.single().durationMs > 0) }
+            compose.onNodeWithTag("batch-thumbnail-0").performScrollTo().assertIsDisplayed()
+            compose.waitUntil(10_000L) {
+                compose.onAllNodesWithTag("clip-thumbnail-frame", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("batch-thumbnail-overflow").assertDoesNotExist()
+            compose.onNodeWithTag("batch-open-list").performScrollTo().performClick()
+            compose.onNodeWithTag("ui04b-batch-file-header").assertIsDisplayed()
+            compose.onNodeWithText(vm.files.single().displayName).assertIsDisplayed()
             compose.runOnIdle { vm.draftLeadingSeconds = "7200" }
             compose.onNodeWithTag("batch-save-summary").assertTextContains("예상 저장 0개", substring = true)
             compose.onNodeWithTag("batch-save").assertTextContains("제외 사유 확인")
+            compose.onNodeWithTag("batch-save-summary").assertTextContains("제외 1개", substring = true)
             compose.runOnIdle { vm.draftLeadingSeconds = "1" }
             check(source.renameTo(moved))
             compose.onNodeWithText("일괄 저장").performScrollTo().performClick()

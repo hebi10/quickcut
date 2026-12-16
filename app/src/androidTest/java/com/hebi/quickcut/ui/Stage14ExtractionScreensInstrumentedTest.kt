@@ -13,11 +13,15 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -27,6 +31,9 @@ import com.hebi.quickcut.segments.ExtractionScreen
 import com.hebi.quickcut.segments.ExtractionViewModel
 import java.io.File
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -111,6 +118,23 @@ class Stage14ExtractionScreensInstrumentedTest {
         compose.onNodeWithTag("ui04b-extraction-range-summary").performScrollTo().assertIsDisplayed()
         capture("stage14_extraction_tablet_largefont.png")
         capture("ui04b_extraction_largefont.png")
+
+        val end = compose.onAllNodes(hasSetTextAction())[1]
+        val save = compose.onNodeWithText("개별 저장 · 1개")
+        end.performTextReplacement("0.05")
+        compose.onNodeWithText("구간 적용").assertIsNotEnabled()
+        save.assertIsNotEnabled()
+        end.performTextReplacement("0.5")
+        save.assertIsNotEnabled()
+        compose.onNodeWithText("구간 적용").performScrollTo().performClick()
+        save.assertIsEnabled()
+        compose.runOnIdle {
+            val applied = requireNotNull(model.selected).range
+            assertEquals(500L, applied.endMs)
+            assertFalse(model.updateSegment(applied.id, 0L, 50L))
+            assertEquals(applied, model.selected?.range)
+            assertNotNull(model.notice)
+        }
     }
 
     private fun assertNarrowVerticalOrder() {

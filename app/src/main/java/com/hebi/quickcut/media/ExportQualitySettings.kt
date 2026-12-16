@@ -50,6 +50,14 @@ data class ResolvedExportQuality(
     val bitrate: Int,
     val estimatedBytes: Long,
 ) {
+    /** Use the same conservative estimate during review and immediately before encoding. */
+    internal fun storageEstimate(sourceEstimate: Long): Long {
+        require(sourceEstimate >= 0L && estimatedBytes >= 0L)
+        val margin = estimatedBytes / 2L + estimatedBytes % 2L
+        if (estimatedBytes > Long.MAX_VALUE - margin) return Long.MAX_VALUE
+        return maxOf(sourceEstimate, estimatedBytes + margin)
+    }
+
     val detail: String get() =
         "${width}×${height} · ${targetFps?.let { "${it}fps" } ?: "원본 FPS 기준"}" +
             " · 약 ${"%.1f".format(estimatedBytes / 1_048_576.0)}MB"

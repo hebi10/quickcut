@@ -31,8 +31,6 @@ import com.hebi.quickcut.media.ExportMode
 import com.hebi.quickcut.media.ExportSpaceItem
 import com.hebi.quickcut.media.ExportStage
 import com.hebi.quickcut.media.ExportStorage
-import com.hebi.quickcut.media.FastCutSuggestion
-import com.hebi.quickcut.media.FastMp4Trimmer
 import com.hebi.quickcut.media.ExportReport
 import com.hebi.quickcut.media.ExportDiagnostics
 import com.hebi.quickcut.media.ReencodeRequiredException
@@ -235,7 +233,7 @@ class BatchViewModel internal constructor(
                         onProgress = onFileProgress, deepCopyReview = targets.size <= 4)
                     val suggestion = assessment.suggestion?.takeIf { it.applyTo(plan.timeline) != null }
                     val alternativeSpace = if (assessment.spaceShortage && suggestion != null) {
-                        reviewAlternativeSpace(context, suggestion)
+                        ExportPlanner.reviewAlternativeSpace(context, suggestion)
                     } else null
                     if (assessment.spaceShortage && alternativeSpace == null) {
                         skip(file, "현재 예상 저장 공간이 부족합니다. 공간을 확보한 뒤 다시 분석해 주세요.")
@@ -286,17 +284,6 @@ class BatchViewModel internal constructor(
         )
         pendingReview = ExportReview(overview, reviewedState, generation)
         return overview
-    }
-
-    private suspend fun reviewAlternativeSpace(
-        context: Context,
-        suggestion: FastCutSuggestion,
-    ): ExportSpaceItem? = withContext(Dispatchers.IO) {
-        val timeline = suggestion.adjusted
-        val clip = timeline.clips.singleOrNull()
-        val direct = clip != null && FastMp4Trimmer.prepare(context, clip) != null
-        val bytes = ExportStorage.estimateOutputBytes(context, timeline, direct)
-        ExportSpaceItem(bytes, direct).takeUnless { ExportStorage.review(context, bytes, direct).shortage }
     }
 
     private fun batchInputFailureMessage(failure: ExportInputFailure, clipCount: Int): String {

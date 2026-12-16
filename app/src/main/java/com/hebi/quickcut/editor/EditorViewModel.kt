@@ -20,6 +20,8 @@ import com.hebi.quickcut.media.ExportAssessment
 import com.hebi.quickcut.media.ExportInputPreflight
 import com.hebi.quickcut.media.ExportMode
 import com.hebi.quickcut.media.ExportPlanner
+import com.hebi.quickcut.media.ExportSpaceItem
+import com.hebi.quickcut.media.ExportStorage
 import com.hebi.quickcut.media.ExportQualityInspector
 import com.hebi.quickcut.media.FastCutSuggestion
 import com.hebi.quickcut.media.ExportQualitySettings
@@ -54,6 +56,7 @@ internal data class EditorExportReview(
     val retryingFastExport: Boolean = false,
     val autoStart: Boolean = false,
     val autoSuggestion: FastCutSuggestion? = null,
+    val suggestionSpace: Map<FastCutSuggestion, ExportSpaceItem> = emptyMap(),
 )
 
 private const val PROJECT_INDEX_PROTECTED =
@@ -890,7 +893,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     if (page == QuickCutPage.EDITOR && timeline == requested) reportError(message)
                     return@launch
                 }
-                val assessment = if (quality.isAutomatic) {
+                val initial = if (quality.isAutomatic) {
                     ExportPlanner.analyze(app, requested, dateMode,
                         onProgress = { inspectionProgress = it })
                 } else {
@@ -898,9 +901,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     val plan = evaluation.plan ?: error(
                         evaluation.error ?: "내보내기 설정을 확인할 수 없습니다."
                     )
-                    ExportAssessment(false, "선택한 출력: ${plan.detail}\n" +
-                        "선택한 화질을 적용하기 위해 영상을 재인코딩합니다.")
+                    withContext(Dispatchers.IO) {
+                        val estimate = ExportStorage.estimateOutputBytes(app, requested, directWrite = false)
+                        val bytes = plan.storageEstimate(estimate)
+                        val space = ExportStorage.review(app, bytes, directWrite = false)
+                        ExportAssessment(false, "선택한 출력: ${plan.detail}\n" +
+                            "선택한 화질을 적용하기 위해 영상을 재인코딩합니다.\n" + space.explanation,
+                            estimatedOutputBytes = bytes, spaceShortage = space.shortage)
+                    }
                 }
+                val alternatives = listOfNotNull(initial.suggestion, initial.lessTrimSuggestion)
+                    .mapNotNull { option ->
+                        ExportPlanner.reviewAlternativeSpace(app, option)?.let { option to it }
+                    }.toMap()
+                val assessment = initial.withAvailableSuggestions(alternatives.keys)
                 if (assessment.spaceShortage && assessment.suggestion == null && assessment.lessTrimSuggestion == null) {
                     val message = "현재 예상 저장 공간이 부족합니다. 공간을 확보한 뒤 다시 분석해 주세요."
                     failure = java.io.IOException(message)
@@ -922,6 +936,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     assessment, requested, originalAction, dateMode, quality,
                     autoStart = (assessment.fastAvailable && !needsReencodeConsent) || nearby != null,
                     autoSuggestion = nearby,
+                    suggestionSpace = alternatives,
                 )
             } catch (cancelled: CancellationException) {
                 status = "취소"
@@ -956,10 +971,42 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         mode: ExportMode,
         suggestion: FastCutSuggestion? = null,
     ) {
-        if (exportReview !== review || !canStartExport || timeline != review.timeline) return
-        if (suggestion != null && !applyFastCutSuggestion(suggestion)) return
+        if (exportReview !== review || inspectingExport || !canStartExport ||
+            timeline != review.timeline || !review.assessment.allows(suggestion)) return
+        if (suggestion == null) {
+            dismissExportReview()
+            startExport(context, review.originalAction, review.dateMode, mode, review.outputQuality)
+            return
+        }
+        // While the user reviewed the preview another app may have filled the
+        // volume. Recheck before changing the timeline or recording an undo step.
+        val item = review.suggestionSpace[suggestion] ?: return
         dismissExportReview()
-        startExport(context, review.originalAction, review.dateMode, mode, review.outputQuality)
+        inspectionProgress = null
+        inspectingExport = true
+        inspectionJob = viewModelScope.launch {
+            val space = try {
+                withContext(Dispatchers.IO) {
+                    ExportStorage.review(context.applicationContext, item.outputBytes, item.directWrite)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                reportError("저장 공간을 확인하지 못했습니다. 다시 시도해 주세요.")
+                return@launch
+            } finally {
+                inspectingExport = false
+                inspectionJob = null
+            }
+            if (timeline != review.timeline || !canStartExport) return@launch
+            if (space.shortage) {
+                reportError("추천 구간을 저장할 공간이 부족합니다. 편집 구간은 변경하지 않았습니다.")
+                return@launch
+            }
+            if (applyFastCutSuggestion(suggestion)) {
+                startExport(context, review.originalAction, review.dateMode, mode, review.outputQuality)
+            }
+        }
     }
 
     internal fun dismissExportReview() { exportReview = null }

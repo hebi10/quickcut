@@ -13,7 +13,6 @@ import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.withTimeout
 import com.hebi.quickcut.media.ExportStagingFiles
 
 data class ExportWorkStatus(
@@ -61,7 +60,7 @@ object ExportWorkMonitor {
 
     suspend fun awaitReady(id: String) {
         check(current.value?.id == id) { "저장 작업이 종료됐습니다." }
-        withTimeout(10_000L) { ready?.await() ?: error("저장 서비스가 종료됐습니다.") }
+        awaitExportStartup(ready ?: error("저장 서비스가 종료됐습니다."))
     }
 
     fun serviceReady(id: String) {

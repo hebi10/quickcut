@@ -20,6 +20,14 @@ data class ExportAssessment(
     val estimatedOutputBytes: Long = 0L,
     val spaceShortage: Boolean = false,
 ) {
+    internal fun withAvailableSuggestions(available: Set<FastCutSuggestion>) = copy(
+        suggestion = suggestion?.takeIf { it in available },
+        lessTrimSuggestion = lessTrimSuggestion?.takeIf { it in available },
+    )
+
+    internal fun allows(candidate: FastCutSuggestion?): Boolean =
+        if (candidate == null) !spaceShortage else candidate === suggestion || candidate === lessTrimSuggestion
+
     val suggestedStartMs: Long? get() {
         val review = suggestion ?: return null
         val clip = review.adjusted.clips.singleOrNull() ?: return null
@@ -29,6 +37,17 @@ data class ExportAssessment(
 
 /** A preview, not a speed guarantee: runtime remuxing may still fail. */
 object ExportPlanner {
+    internal suspend fun reviewAlternativeSpace(
+        context: Context,
+        suggestion: FastCutSuggestion,
+    ): ExportSpaceItem? = withContext(Dispatchers.IO) {
+        val timeline = suggestion.adjusted
+        val clip = timeline.clips.singleOrNull()
+        val direct = clip != null && FastMp4Trimmer.prepare(context, clip) != null
+        val bytes = ExportStorage.estimateOutputBytes(context, timeline, direct)
+        ExportSpaceItem(bytes, direct).takeUnless { ExportStorage.review(context, bytes, direct).shortage }
+    }
+
     suspend fun analyze(
         context: Context,
         timeline: EditTimeline,

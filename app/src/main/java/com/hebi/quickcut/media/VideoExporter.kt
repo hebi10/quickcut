@@ -215,8 +215,7 @@ class VideoExporter(private val context: Context) {
 
         withContext(Dispatchers.IO) {
             val estimate = ExportStorage.estimateOutputBytes(context, timeline, directWrite = false)
-            val customEstimate = outputPlan?.estimatedBytes?.let { (it * 3L / 2L) } ?: 0L
-            ExportStorage.requireSpace(context, maxOf(estimate, customEstimate), directWrite = false)
+            ExportStorage.requireSpace(context, outputPlan?.storageEstimate(estimate) ?: estimate, directWrite = false)
         }
         // Merely choose a unique path here. Creating a temp file in a cancellable
         // withContext can lose the cleanup handle while dispatching back to Main.

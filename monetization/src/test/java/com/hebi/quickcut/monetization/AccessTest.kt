@@ -1,0 +1,69 @@
+package com.hebi.quickcut.monetization
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class AccessTest {
+    private val month = Rate("monthly", "P1M", "₩1,000", 1000000000, "KRW", "m")
+    private val year = Rate("yearly", "P1Y", "₩9,900", 9900000000, "KRW", "y")
+    private val active = Access.Verified(Plan.YEARLY, 101, false)
+    private val paid = Evidence("quickcut_ad_free", "a", false)
+
+    @Test fun mapsOnlyTheTwoConfiguredBasePlansAndUsesPlayLabels() {
+        val result = rates(listOf(year, month, month.copy(introductory = true)))
+        assertEquals("₩1,000", result[Plan.MONTHLY]?.price)
+        assertEquals("y", result[Plan.YEARLY]?.token)
+    }
+
+    @Test fun duplicateOrInvalidOffersNeverFallBackToTheWrongPlan() {
+        assertEquals(setOf(Plan.YEARLY), rates(listOf(year, month, month.copy(token = "m2"))).keys)
+        for (offer in listOf(month.copy(period = "P1Y"), year.copy(currency = "USD"),
+            month.copy(micros = 999000000), year.copy(planId = "student"),
+            year.copy(price = ""), month.copy(token = ""))) {
+            assertTrue(rates(listOf(offer)).isEmpty())
+        }
+    }
+
+    @Test fun pendingAndUnrelatedPurchasesNeverGoToVerification() = runBlocking {
+        assertEquals(Access.Pending, resolve(listOf(paid.copy(pending = true)), 100) { error("pending") })
+        assertEquals(Access.Free, resolve(listOf(paid.copy(product = "other")), 100) { error("foreign") })
+    }
+
+    @Test fun restoreRequiresAValidResponseAndChecksExpiryAtTheBoundary() = runBlocking {
+        assertEquals(active, resolve(listOf(paid), 100) { active })
+        assertEquals(Access.Unknown, resolve(listOf(paid), 101) { active })
+        assertEquals(Access.Free, resolve(listOf(paid), 100) { Access.Free })
+        assertEquals(Access.Unknown, resolve(listOf(paid.copy(token = "")), 100) { active })
+    }
+
+    @Test fun retainedAccessWinsOverPendingAndHandlesTokenRotation() = runBlocking {
+        val result = resolve(listOf(paid, paid.copy(token = "b"), paid.copy(pending = true)), 100) {
+            if (it == "b") active else Access.Free
+        }
+        assertEquals(active, result)
+    }
+
+    @Test fun queryFailureIsDifferentFromAnEmptyPlayLibrary() = runBlocking {
+        assertEquals(Access.Unknown, resolve(null, 100) { active })
+        assertEquals(Access.Free, resolve(emptyList(), 100) { active })
+        assertEquals(Access.Unknown, resolve(listOf(paid), 100) { Access.Unknown })
+    }
+
+    @Test fun noSecondCheckoutOrPaidBannerWhileVerifying() {
+        val offers = rates(listOf(month))
+        assertTrue(Access.Free.canStart(Plan.MONTHLY, offers, false))
+        assertFalse(Access.Free.canStart(Plan.YEARLY, offers, false))
+        assertFalse(Access.Free.canStart(Plan.MONTHLY, offers, true))
+        for (state in listOf(Access.Unknown, Access.Checking, Access.Pending, active)) {
+            assertFalse(state.canStart(Plan.MONTHLY, offers, false))
+            assertFalse(state.allowBanner(true, true, true))
+        }
+    }
+
+    @Test fun onlyConfirmedFreeHomeWithConsentAndInitializedSdkCanRequestAds() {
+        for (mask in 0..7) {
+            assertEquals(mask == 7, Access.Free.allowBanner(mask and 1 != 0, mask and 2 != 0, mask and 4 != 0))
+        }
+    }
+}

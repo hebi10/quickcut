@@ -1,0 +1,59 @@
+name: QuickCut isolated ads and subscription checks
+
+on:
+  pull_request:
+    paths:
+      - "monetization/**"
+      - ".github/workflows/qc-monetization-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qc-monetization-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier:
+    name: Offline subscription verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s monetization/verification -v
+
+  android:
+    name: Standalone billing and consent tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.4.1"
+      - name: Test the independent library without building a release
+        run: gradle --no-daemon -p monetization testDebugUnitTest lintDebug assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qc-monetization-junit
+          path: |
+            monetization/build/test-results/testDebugUnitTest/*.xml
+            monetization/build/reports/lint-results-debug.txt
+          if-no-files-found: warn
+          retention-days: 7

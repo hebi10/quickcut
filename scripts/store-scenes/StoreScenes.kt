@@ -110,6 +110,8 @@ class StoreScenes {
             QuickTrimScreen(model, settings, {}, {}, {}, {}, onSaveProject = {}, onFastSave = {})
         }
         frames(6)
+        compose.onNodeWithContentDescription("뒤에서 자를 시간 1초 증가").performScrollTo()
+        compose.onNodeWithContentDescription("자르기 구간 조절").assertIsDisplayed()
         compose.onNodeWithText("00:02.0 – 00:06.5").assertIsDisplayed()
         compose.onNodeWithText("00:04.5").assertIsDisplayed()
         compose.onNodeWithText("영상 저장").assertIsEnabled().assertIsDisplayed()
@@ -132,6 +134,8 @@ class StoreScenes {
         compose.waitUntil(25_000L) { model.files.size == 4 && !model.isImporting }
         show(false) { BatchScreen(model, {}, {}, { _, _, _ -> }) }
         frames(4)
+        compose.onNodeWithTag("batch-trailing-summary").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("batch-leading-summary").assertIsDisplayed()
         compose.onNodeWithTag("batch-save-summary").assertIsDisplayed()
             .assertTextContains("선택 4개 · 예상 저장 4개 · 제외 0개")
         compose.onNodeWithTag("batch-save").assertIsEnabled()
@@ -209,7 +213,7 @@ class StoreScenes {
     }
 
     @Test fun caption() {
-        val title = TextLayer(1, "동해안 여름 산책", 500, 2_500, size = 135,
+        val title = TextLayer(1, "동해안 여름 산책", 500, 2_500, size = 75,
             color = TextLayerColor.YELLOW, darkBackground = true)
         val clip = VideoClip(1, source(8).toString(), 8_000, endMs = 3_000, textLayers = listOf(title))
         show(true) { TextEditorScreen(clip, onApply = {}, onCancel = {}) }
@@ -218,6 +222,10 @@ class StoreScenes {
         setSlider("text-preview-seek", 1_500f)
         compose.onNodeWithTag("text-video-preview").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("text-selected-frame").assertIsDisplayed()
+        val captionWidth = compose.onNodeWithTag("text-selected-frame").fetchSemanticsNode().size.width
+        val videoWidth = compose.onNodeWithTag("text-video-preview").fetchSemanticsNode().size.width
+        check(captionWidth.toFloat() / videoWidth in 0.44f..0.78f)
+        compose.onNodeWithTag("text-layer-timing").assertIsDisplayed()
         compose.onNodeWithTag("text-apply").assertIsEnabled()
         shot("07", requireVideo = true, requireCaption = true)
     }

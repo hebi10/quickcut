@@ -3,7 +3,7 @@
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${CAPTURE_SCOPE:-}" == store ]]
 adb shell wm size 1080x1920
-adb shell wm density 384
+adb shell wm density 320
 adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME
 gradle --no-daemon -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true \
   :app:connectedDebugAndroidTest \
@@ -56,7 +56,7 @@ for stage in ('original', 'ko-KR'):
         seen.add(digest)
         item[stage + '_sha256'] = digest
 manifest = dict(commit=os.environ['GITHUB_SHA'], run=os.environ['GITHUB_RUN_ID'], api=36,
-                emulator='pixel_6', density=384, dimensions=[1080, 1920], locale='ko-KR',
+                emulator='pixel_6', density=320, dimensions=[1080, 1920], locale='ko-KR',
                 media='QuickCut coastal artwork, generated MP4/AAC samples',
                 published=False, screenshots=screens)
 (directory / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2))

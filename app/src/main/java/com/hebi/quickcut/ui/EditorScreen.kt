@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,7 +65,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -116,7 +116,7 @@ internal object EditorToolLayout {
     fun columns(contentWidth: Dp, fontScale: Float): Int {
         val itemWidth = 68.dp * fontScale.coerceAtLeast(1f)
         val gap = CutSpacing.xs
-        fun fits(count: Int) = contentWidth >= itemWidth * count + gap * (count - 1)
+        fun fits(count: Int) = contentWidth >= itemWidth * count.toFloat() + gap * (count - 1).toFloat()
         return when {
             fits(8) -> 8
             fits(4) -> 4
@@ -140,6 +140,7 @@ fun EditorScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val player = remember(context) { CompositionPlayer.Builder(context.applicationContext).build() }
     var showTrim by rememberSaveable { mutableStateOf(false) }
+    val stripState = rememberSaveableStateHolder()
     var showMove by rememberSaveable { mutableStateOf(false) }
     var showDelete by rememberSaveable { mutableStateOf(false) }
     var showCrop by rememberSaveable { mutableStateOf(false) }
@@ -383,21 +384,24 @@ fun EditorScreen(
             }
 
             val strip: @Composable (Boolean) -> Unit = { hint ->
-                TimelineStrip(
-                    timeline = model.timeline,
-                    selectedId = model.selectedId,
-                    playheadMs = model.playPositionMs,
-                    onSelect = onSelect,
-                    onMove = onClipMoved,
-                    onTrim = onClipTrimmed,
-                    onTrimStart = model::beginTrim,
-                    onTrimEnd = model::finishTrim,
-                    showHint = hint,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                // Zoom and horizontal scroll survive opening the keyboard or a clip tool.
+                stripState.SaveableStateProvider("editor-timeline") {
+                    TimelineStrip(
+                        timeline = model.timeline,
+                        selectedId = model.selectedId,
+                        playheadMs = model.playPositionMs,
+                        onSelect = onSelect,
+                        onMove = onClipMoved,
+                        onTrim = onClipTrimmed,
+                        onTrimStart = model::beginTrim,
+                        onTrimEnd = model::finishTrim,
+                        showHint = hint,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
             val controls: @Composable (Modifier) -> Unit = { modifier ->
-                Column(modifier.background(palette.surface).verticalScroll(toolsScroll)) {
+                Column(modifier.background(palette.surface)) {
                     previewFailure?.let { PreviewRecoveryNotice(it, onRetry = retryPreview) }
                     if (!wide && !keyboardVisible) {
                         strip(!compactLandscape && !showTrim && layoutHeight >= 480.dp)
@@ -428,6 +432,7 @@ fun EditorScreen(
                 )
             }
 
+            val minimumPreview = 120.dp + 74.dp * density.fontScale.coerceAtLeast(1f)
             if (wide || compactLandscape) {
                 // A short landscape window cannot fit a timeline *under* the preview.
                 // Put it in the scrollable tool pane. Tablets keep the full-width strip.
@@ -437,26 +442,32 @@ fun EditorScreen(
                         BoxWithConstraints(
                             Modifier.weight(1f).fillMaxHeight().padding(horizontal = CutSpacing.sm),
                         ) {
-                            val minimum = 120.dp + 74.dp * density.fontScale.coerceAtLeast(1f)
-                            val height = maxOf(maxHeight, minimum)
+                            val height = maxOf(maxHeight, minimumPreview)
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                                 renderPreview(Modifier.fillMaxWidth().height(height))
                             }
                         }
-                        controls(Modifier.width(paneWidth).fillMaxHeight())
+                        controls(Modifier.width(paneWidth).fillMaxHeight().verticalScroll(toolsScroll))
                     }
                     if (wide && !keyboardVisible) strip(true)
                 }
             } else {
                 // Let secondary operations scroll before the video or trim handles collapse.
-                val previewReserve = if (showTrim) 176.dp else 228.dp
+                val scrollTogether = layoutHeight < minimumPreview + 180.dp
+                val previewReserve = if (showTrim) minimumPreview else maxOf(228.dp, minimumPreview)
                 val controlsHeight = if (keyboardVisible) maxHeight
-                    else maxOf(maxHeight * 0.55f, maxHeight - previewReserve)
-                Column(Modifier.fillMaxSize()) {
-                    val previewSize = if (keyboardVisible) Modifier.height(0.dp).clipToBounds()
-                        else Modifier.weight(1f)
+                    else maxOf(180.dp, maxHeight - previewReserve)
+                val scroll = Modifier.verticalScroll(toolsScroll)
+                Column(Modifier.fillMaxSize().then(if (scrollTogether) scroll else Modifier)) {
+                    val previewSize = when {
+                        keyboardVisible -> Modifier.height(0.dp).clipToBounds()
+                        scrollTogether -> Modifier.height(minimumPreview)
+                        else -> Modifier.weight(1f)
+                    }
                     renderPreview(previewSize.fillMaxWidth().padding(horizontal = CutSpacing.sm))
-                    controls(Modifier.fillMaxWidth().heightIn(max = controlsHeight))
+                    val toolSize = if (scrollTogether) Modifier
+                        else Modifier.heightIn(max = controlsHeight).then(scroll)
+                    controls(Modifier.fillMaxWidth().then(toolSize))
                 }
             }
         }
@@ -534,7 +545,7 @@ private fun EditorHeader(
     canUndo: Boolean,
     canRedo: Boolean,
     canSave: Boolean,
-    onHelp: () -> Unit = {},
+    onHelp: () -> Unit,
     onSaveProject: (() -> Unit)?,
 ) {
     val palette = LocalCutPalette.current

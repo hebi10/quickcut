@@ -141,6 +141,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var exportRecoveryNotice by mutableStateOf<String?>(null)
         private set
+    var canSetAsideFirstWrite by mutableStateOf(false)
+        private set
     var isTrimInputValid by mutableStateOf(true)
         private set
     val canStartExport: Boolean
@@ -468,12 +470,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         launchExportRecovery()
     }
 
-    private fun launchExportRecovery() {
+    fun setAsideFirstWrite() {
+        if (!canSetAsideFirstWrite || !hasUnresolvedExport || activeExportRecord?.outputUri != null ||
+            isRecoveringExport || exportJob != null || ExportWorkMonitor.isRunning) return
+        launchExportRecovery(setAside = true)
+    }
+
+    private fun launchExportRecovery(setAside: Boolean = false) {
         isRecoveringExport = true
+        canSetAsideFirstWrite = false
         sessionSaveJob?.cancel()
         viewModelScope.launch {
             try {
+                val preserved = setAside && withContext(Dispatchers.IO) {
+                    runCatching { exportStore.setAsideFirstWrite() }.isSuccess
+                }
                 recoverExportRecord()
+                if (preserved && !hasUnresolvedExport && page != QuickCutPage.COMPLETED) {
+                    exportRecoveryNotice = "중단된 첫 기록을 따로 보관했습니다. 원본과 편집 내용은 유지됩니다. 편집을 확인한 뒤 다시 저장해 주세요."
+                }
             } finally {
                 isRecoveringExport = false
             }
@@ -482,14 +497,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private suspend fun recoverExportRecord(showSuccessNotice: Boolean = true) {
         val result = withContext(Dispatchers.IO) {
-            try {
-                // A callback may have failed to persist its new URI. Retain that
-                // in-memory handle before attempting recovery or permitting retry.
-                activeExportRecord?.let(exportStore::save)
-                SingleExportRecovery(exportStore, MediaStoreSingleExportAccess(getApplication())).recover()
-            } catch (_: Exception) {
-                SingleExportRecoveryResult.Blocked("이전 저장 기록을 확인하지 못했습니다. 저장 공간과 파일 접근을 확인한 뒤 다시 확인해 주세요.")
-            }
+            SingleExportRecovery(exportStore, MediaStoreSingleExportAccess(getApplication())).recover(activeExportRecord)
         }
         when (result) {
             is SingleExportRecoveryResult.Published -> {
@@ -503,6 +511,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
             is SingleExportRecoveryResult.Blocked -> {
                 hasUnresolvedExport = true
+                canSetAsideFirstWrite = activeExportRecord?.outputUri == null &&
+                    withContext(Dispatchers.IO) { exportStore.canSetAsideFirstWrite() }
                 exportRecoveryNotice = result.message
             }
             SingleExportRecoveryResult.NothingToRecover, SingleExportRecoveryResult.RetryAllowed -> {
@@ -1126,6 +1136,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             hasUnresolvedExport = false
         } catch (_: Exception) {
             hasUnresolvedExport = true
+            originalAction = OriginalAction.KEEP
+            originalsFromSavedTimeline = emptyList()
+            originalActionStatus = OriginalActionStatus.NONE
             exportRecoveryNotice = "영상은 저장됐지만 완료 기록을 정리하지 못했습니다. 저장 공간을 확인한 뒤 다시 확인해 주세요."
         }
     }
@@ -1144,7 +1157,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun retryOriginalApproval() {
-        if (page == QuickCutPage.COMPLETED &&
+        if (!hasUnresolvedExport && page == QuickCutPage.COMPLETED &&
             originalAction != OriginalAction.KEEP &&
             originalActionStatus in listOf(
                 OriginalActionStatus.READY,

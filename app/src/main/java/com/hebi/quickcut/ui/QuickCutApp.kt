@@ -532,6 +532,7 @@ fun QuickCutApp(
     if (!ExportWorkMonitor.isRunning && (model.isRecoveringExport || model.exportRecoveryNotice?.let {
             model.hasUnresolvedExport || it != dismissedRecoveryNotice
         } == true)) {
+        var confirmSetAside by remember(model.canSetAsideFirstWrite) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = {
                 if (!model.isRecoveringExport && !model.hasUnresolvedExport)
@@ -558,6 +559,15 @@ fun QuickCutApp(
                         color = palette.secondaryText,
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    if (model.canSetAsideFirstWrite && !model.isRecoveringExport) {
+                        if (confirmSetAside) {
+                            Text("갤러리 파일을 만들기 전 중단된 첫 기록만 따로 보관합니다. 원본 영상과 편집 기록은 그대로 둡니다.")
+                        }
+                        TextButton(onClick = {
+                            if (confirmSetAside) model.setAsideFirstWrite() else confirmSetAside = true
+                        }) { Text(if (confirmSetAside) "확인하고 따로 보관" else "중단된 첫 기록 따로 보관") }
+                        if (confirmSetAside) TextButton(onClick = { confirmSetAside = false }) { Text("취소") }
+                    }
                 }
             },
             confirmButton = {

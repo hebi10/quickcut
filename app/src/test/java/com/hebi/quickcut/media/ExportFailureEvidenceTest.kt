@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExportFailureEvidenceTest {
+    @Test fun wrappedFullDiskHasActionableFeedbackWithoutThePrivateFilePath() {
+        val error = java.io.IOException("저장 상태를 기록하지 못했습니다.",
+            java.io.IOException("write failed: ENOSPC (No space left on device) /private/source.mp4"))
+        val message = exportFailureMessage(error)
+        assertTrue(message.contains("저장 공간"))
+        assertFalse(message.contains("source.mp4"))
+        assertEquals("일반 오류", exportFailureMessage(java.io.IOException("일반 오류")))
+    }
+
     @Test fun playbackCodesRetainTheirOwnDomainAndRejectUnknownValues() {
         val playback = ExportFailureEvidence(playbackErrorCode = 4003).sanitized()
         assertNull(playback.media3ErrorCode)

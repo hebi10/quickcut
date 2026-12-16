@@ -14,7 +14,18 @@ class MediaStoreSingleExportAccess(private val context: Context) : SingleExportO
 
     override fun inspect(snapshot: SingleExportSnapshot): SingleExportOutputState {
         val uri = outputUri(snapshot) ?: return SingleExportOutputState.UNCERTAIN
-        val row = resolver.query(uri, arrayOf(MediaStore.Video.Media.IS_PENDING,
+        val row = rowState(uri)
+        if (row == SingleExportOutputState.VERIFIED) {
+            // Published rows may have been moved, but ownership and the original
+            // duration/audio/date contract must still match before adoption.
+            MediaReader.validateExport(context, uri, snapshot.expectedDurationMs,
+                snapshot.expectedAudio, snapshot.expectedDateMs)
+        }
+        return row
+    }
+
+    private fun rowState(uri: Uri): SingleExportOutputState {
+        return resolver.query(uri, arrayOf(MediaStore.Video.Media.IS_PENDING,
             MediaStore.Video.Media.OWNER_PACKAGE_NAME, MediaStore.Video.Media.RELATIVE_PATH),
             null, null, null)?.use { cursor ->
             if (!cursor.moveToFirst()) return@use SingleExportOutputState.ABSENT
@@ -26,20 +37,26 @@ class MediaStoreSingleExportAccess(private val context: Context) : SingleExportO
                 0 -> SingleExportOutputState.VERIFIED
                 else -> SingleExportOutputState.UNCERTAIN
             }
-        } ?: return SingleExportOutputState.UNCERTAIN
-        if (row == SingleExportOutputState.VERIFIED) {
-            // Published rows may have been moved, but ownership and the original
-            // duration/audio/date contract must still match before adoption.
-            MediaReader.validateExport(context, uri, snapshot.expectedDurationMs,
-                snapshot.expectedAudio, snapshot.expectedDateMs)
-        }
-        return row
+        } ?: SingleExportOutputState.UNCERTAIN
     }
 
     override fun removePending(snapshot: SingleExportSnapshot) {
         val uri = outputUri(snapshot) ?: throw IOException("출력 파일을 확인할 수 없습니다.")
-        if (inspect(snapshot) != SingleExportOutputState.OWNED_PENDING)
+        if (rowState(uri) != SingleExportOutputState.OWNED_PENDING)
             throw IOException("미완성 파일의 소유권을 확인할 수 없습니다.")
+        deleteIfStillPending(uri)
+    }
+
+    internal fun removeCreatedPending(uri: Uri) {
+        // A provider can publish the row and then fail to acknowledge the update.
+        if (!isVideoUri(uri)) throw IOException("출력 파일을 확인할 수 없습니다.")
+        when (rowState(uri)) {
+            SingleExportOutputState.OWNED_PENDING, SingleExportOutputState.ABSENT -> deleteIfStillPending(uri)
+            else -> throw IOException("이미 등록되었거나 확인할 수 없는 출력은 보존합니다.")
+        }
+    }
+
+    private fun deleteIfStillPending(uri: Uri) {
         // Guard the deletion as well as the preceding query against a row changing.
         resolver.delete(uri,
             "${MediaStore.Video.Media.IS_PENDING} = ? AND ${MediaStore.Video.Media.OWNER_PACKAGE_NAME} = ? AND " +
@@ -50,13 +67,13 @@ class MediaStoreSingleExportAccess(private val context: Context) : SingleExportO
         if (!absent) throw IOException("미완성 파일 삭제를 확인할 수 없습니다.")
     }
 
-    private fun outputUri(snapshot: SingleExportSnapshot): Uri? {
-        val uri = snapshot.outputUri?.let(Uri::parse) ?: return null
+    private fun outputUri(snapshot: SingleExportSnapshot): Uri? =
+        snapshot.outputUri?.let(Uri::parse)?.takeIf(::isVideoUri)
+
+    private fun isVideoUri(uri: Uri): Boolean {
         val parts = uri.pathSegments
-        return uri.takeIf {
-            it.scheme == "content" && it.authority == "media" && it.query == null && it.fragment == null &&
-                parts.size == 4 && parts[0].isNotBlank() && parts[1] == "video" &&
-                parts[2] == "media" && (parts[3].toLongOrNull() ?: 0L) > 0L
-        }
+        return uri.scheme == "content" && uri.authority == "media" && uri.query == null && uri.fragment == null &&
+            parts.size == 4 && parts[0].isNotBlank() && parts[1] == "video" &&
+            parts[2] == "media" && (parts[3].toLongOrNull() ?: 0L) > 0L
     }
 }

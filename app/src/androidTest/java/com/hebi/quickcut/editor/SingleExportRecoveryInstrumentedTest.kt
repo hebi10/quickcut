@@ -146,9 +146,23 @@ class SingleExportRecoveryInstrumentedTest {
     }
 
     @Test fun publishedBeforeCompletionCallbackIsAdoptedWithoutDeletionConsent() = runBlocking {
-        val uri = createOutput(published = true)
+        // The provider made the row public but its acknowledgement never arrived.
+        val provider = FaultProvider(context.contentResolver).apply { losePublishResponse = true }
+        val before = source.readBytes()
+        val failure = runCatching {
+            GalleryWriter(wrapped(provider)).save(source, expectedDurationMs = edit.timeline.totalDurationMs,
+                expectAudio = edit.timeline.clips.single().hasAudio,
+                onOutputCreated = { outputs.add(it); journal.save(record(it)) })
+        }.exceptionOrNull()
+        assertTrue(failure.toString(), failure is OutputCleanupException)
+        assertTrue(provider.published)
+        assertEquals(0, provider.deleteCount)
+        val uri = outputs.single()
+        assertEquals(record(uri), journal.load())
+        assertTrue(exists(uri))
+        assertArrayEquals(before, source.readBytes())
+
         // No completion marker: this models death just after IS_PENDING becomes 0.
-        journal.save(record(uri))
         val model = restartedModel()
         assertEquals(QuickCutPage.COMPLETED, model.page)
         assertEquals(uri, model.completedUri)
@@ -303,6 +317,20 @@ class SingleExportRecoveryInstrumentedTest {
     }
 
     @Test fun cancellationCleanupFailureRetainsCreatedOutputForRecovery() = runBlocking {
+        val original = source.readBytes()
+        journal.save(record(null))
+        val full = IOException("ENOSPC: No space left on device")
+        val noSpace = runCatching {
+            GalleryWriter(context).save(source, onOutputCreated = { outputs.add(it); throw full })
+        }.exceptionOrNull()
+        assertTrue(noSpace === full || noSpace?.cause === full)
+        val failed = outputs.single()
+        assertFalse(exists(failed))
+        assertEquals(SingleExportRecoveryResult.RetryAllowed,
+            SingleExportRecovery(journal, MediaStoreSingleExportAccess(context)).recover(record(failed)))
+        assertEquals(edit, session.load())
+        assertArrayEquals(original, source.readBytes())
+
         val provider = FaultProvider(context.contentResolver).apply { denyDelete = true; throwDelete = true }
         val wrapped = wrapped(provider)
         val cancelled = CancellationException("test cancellation")
@@ -328,6 +356,7 @@ class SingleExportRecoveryInstrumentedTest {
         file.writeText("{truncated")
         val model = restartedModel()
         assertTrue(model.hasUnresolvedExport)
+        assertFalse(model.canSetAsideFirstWrite)
         assertFalse(model.canStartExport)
         assertEquals("{truncated", file.readText())
         assertEquals(edit, session.load())
@@ -363,8 +392,36 @@ class SingleExportRecoveryInstrumentedTest {
         val first = record(null)
         journal.save(first)
         val base = File(context.filesDir, "quickcut_single_export_v1.json")
-        File(base.path + ".new").writeText("{incomplete replacement")
+        val temp = File(base.path + ".new")
+        temp.writeText("{incomplete replacement")
+        assertFalse(journal.canSetAsideFirstWrite())
         assertEquals(first, SingleExportStore(context).load())
+
+        // A lone temporary record carrying a URI must follow normal recovery.
+        val pending = record(createOutput(published = false))
+        journal.save(pending)
+        if (temp.exists()) assertTrue(temp.delete())
+        assertTrue(base.renameTo(temp))
+        assertFalse(journal.canSetAsideFirstWrite())
+        assertEquals(pending, journal.load())
+        assertEquals(SingleExportRecoveryResult.RetryAllowed,
+            SingleExportRecovery(journal, MediaStoreSingleExportAccess(context)).recover())
+        assertFalse(exists(Uri.parse(requireNotNull(pending.outputUri))))
+
+        temp.writeText("{\"schemaVersion\":1,\"outputUri\":\"content:")
+        assertFalse(journal.canSetAsideFirstWrite())
+        temp.writeText("{\"schemaVersion\":1,")
+        assertTrue(journal.canSetAsideFirstWrite())
+        val backup = File(base.path + ".bak").apply { writeText("retain") }
+        assertTrue(runCatching { journal.setAsideFirstWrite() }.isFailure)
+        assertEquals("retain", backup.readText())
+        assertTrue(backup.delete())
+        val preserved = journal.setAsideFirstWrite()
+        try {
+            assertEquals("{\"schemaVersion\":1,", preserved.readText())
+            assertFalse(journal.hasRecord())
+            assertEquals(edit, session.load())
+        } finally { preserved.delete() }
     }
 
     @Test fun atomicJournalRoundTripRetainsExactMicrosecondDuration() {
@@ -498,6 +555,8 @@ class SingleExportRecoveryInstrumentedTest {
         var deniedQuery = false
         var denyDelete = false
         var throwDelete = false
+        var losePublishResponse = false
+        var published = false
         var rowOwner: String? = null
         var rowFolder = "Movies/QuickCut/"
         var rowPending = 1
@@ -515,8 +574,14 @@ class SingleExportRecoveryInstrumentedTest {
                     .apply { addRow(arrayOf<Any>(rowPending, rowOwner!!, rowFolder)) }
             return real.query(uri, projection, selection, selectionArgs, sortOrder)
         }
-        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int =
-            real.update(uri, values, selection, selectionArgs)
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int {
+            val count = real.update(uri, values, selection, selectionArgs)
+            if (losePublishResponse && count == 1 && values?.getAsInteger(MediaStore.Video.Media.IS_PENDING) == 0) {
+                published = true
+                throw IOException("test lost response")
+            }
+            return count
+        }
         override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
             deleteCount++
             if (throwDelete) throw IOException("test cleanup failure")

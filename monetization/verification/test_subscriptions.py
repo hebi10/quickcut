@@ -2,7 +2,7 @@ import sqlite3
 import unittest
 from datetime import datetime, timezone
 
-from subscriptions import verify
+from subscriptions import Publisher, handle, verify
 
 
 class PlayFixture:
@@ -42,6 +42,57 @@ class SubscriptionTest(unittest.TestCase):
 
     def check(self, account="a" * 64, token="purchase-1"):
         return verify(self.play, self.db, account, token, datetime(2030, 1, 1, tzinfo=timezone.utc))
+
+    def one_time(self):
+        self.play.row = {
+            "testPurchaseContext": {},
+            "obfuscatedExternalAccountId": "a"*64,
+            "purchaseStateContext": {"purchaseState": "PURCHASED"},
+            "acknowledgementState": "ACKNOWLEDGEMENT_STATE_PENDING",
+            "productLineItem": [{
+                "productId": "quickcut_ad_free_lifetime",
+                "productOfferDetails": {
+                    "purchaseOptionId": "lifetime", "quantity": 1, "refundableQuantity": 1,
+                    "consumptionState": "CONSUMPTION_STATE_YET_TO_BE_CONSUMED",
+                },
+            }],
+        }
+        self.play.get_product = self.play.get
+        self.play.acknowledge_product = self.play.acknowledge
+        return self.play.row["productLineItem"][0]["productOfferDetails"]
+
+    def lifetime(self):
+        return handle(b'{"product":"quickcut_ad_free_lifetime","purchaseToken":"one"}',
+                      "a"*64, self.play, self.db)
+
+    def test_lifetime_restores_after_reinstall_and_stops_after_full_refund(self):
+        line = self.one_time()
+        self.assertEqual(self.lifetime(), {"status": "lifetime"})
+        self.assertEqual(self.lifetime(), {"status": "lifetime"})
+        self.assertEqual(self.play.acknowledged, ["one"])
+        line["refundableQuantity"] = 0
+        self.assertEqual(self.lifetime(), {"status": "free"})
+
+    def test_lifetime_rejects_consumed_or_foreign_or_pending(self):
+        detail = self.one_time()
+        detail["consumptionState"] = "CONSUMPTION_STATE_CONSUMED"
+        self.assertNotEqual(self.lifetime()["status"], "lifetime")
+        self.one_time()
+        self.play.row["purchaseStateContext"]["purchaseState"] = "PENDING"
+        self.assertNotEqual(self.lifetime()["status"], "lifetime")
+        self.one_time()
+        self.play.row["productLineItem"][0]["productId"] = "other"
+        self.assertNotEqual(self.lifetime()["status"], "lifetime")
+        self.one_time()
+        self.play.row.pop("testPurchaseContext")
+        self.assertFalse(self.lifetime()["status"] == "lifetime")
+        self.assertFalse(self.play.acknowledged)
+
+    def test_lifetime_cancel_does_not_acknowledge(self):
+        self.one_time()
+        self.play.row["purchaseStateContext"]["purchaseState"] = "CANCELLED"
+        self.assertEqual(self.lifetime(), {"status": "free"})
+        self.assertFalse(self.play.acknowledged)
 
     def test_initial_grant_restores_without_double_acknowledgement(self):
         for plan in ("monthly", "yearly"):
@@ -107,3 +158,54 @@ class SubscriptionTest(unittest.TestCase):
         self.play.row["lineItems"].append(dict(self.line))
         self.assertEqual(self.check()["status"], "retry")
         self.assertFalse(self.play.acknowledged)
+
+    def test_ack_failure_then_retry(self):
+        def fail(token):
+            raise TimeoutError
+
+        self.play.acknowledge = fail
+        self.assertEqual(self.check()["status"], "retry")
+        self.play = PlayFixture()
+        self.assertEqual(self.check()["status"], "verified")
+        self.assertEqual(self.play.acknowledged, ["purchase-1"])
+
+    def test_database_rejects_replay_for_another_owner(self):
+        self.assertEqual(self.check()["status"], "verified")
+        self.play.row["externalAccountIdentifiers"]["obfuscatedExternalAccountId"] = "b" * 64
+        self.assertEqual(self.check("b" * 64)["status"], "retry")
+
+    def test_request_cannot_set_the_account_or_forge_a_grant(self):
+        for body in (b'{"purchaseToken":"t","account":"a"}', b'{}', b'[1]', b'bad', b'x'*8193):
+            self.assertEqual(handle(body, "a"*64, self.play, self.db), {"status": "retry"})
+        self.assertFalse(self.play.acknowledged)
+
+    def test_publisher_uses_fixed_package_and_escapes_tokens(self):
+        calls = []
+
+        class Transport:
+            status = 200
+
+            def __init__(self, host, timeout):
+                self.host = host
+
+            def request(self, method, path, body, headers):
+                calls.append((self.host, method, path, body))
+
+            def getresponse(self):
+                return self
+
+            def read(self, limit):
+                return b'{"testPurchase":{}}'
+
+            def close(self):
+                pass
+
+        publisher = Publisher(lambda: "fixture", Transport)
+        self.assertEqual(publisher.get("r/a?b"), {"testPurchase": {}})
+        publisher.acknowledge("r/a?b")
+        root = "/androidpublisher/v3/applications/com.hebi.quickcut/purchases/"
+        self.assertEqual(calls, [
+            ("androidpublisher.googleapis.com", "GET", root+"subscriptionsv2/tokens/r%2Fa%3Fb", None),
+            ("androidpublisher.googleapis.com", "POST",
+             root+"subscriptions/quickcut_ad_free/tokens/r%2Fa%3Fb:acknowledge", b"{}"),
+        ])

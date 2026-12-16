@@ -9,6 +9,24 @@ class AccessTest {
     private val year = Rate("yearly", "P1Y", "₩9,900", 9900000000, "KRW", "y")
     private val active = Access.Verified(Plan.YEARLY, 101, false)
     private val paid = Evidence("quickcut_ad_free", "a", false)
+    private val full = Evidence("quickcut_ad_free_lifetime", "buy-once", false)
+    private val once = Rate("lifetime", "once", "₩20,000", 20000000000, "KRW", "l")
+
+    @Test fun singlePaymentIsAvailableOnlyForTwentyThousandWon() {
+        assertEquals(3, rates(listOf(month, year, once)).size)
+        assertTrue(rates(listOf(once.copy(micros = 19900000000))).isEmpty())
+        assertTrue(rates(listOf(once.copy(period = "P1Y"))).isEmpty())
+    }
+
+    @Test fun pendingLifetimePaymentAlsoBlocksSubscriptionCheckout() = runBlocking {
+        val status = resolve(listOf(full.copy(pending = true)), 100) { error("pending") }
+        assertEquals(Access.Pending, status)
+        assertFalse(status.canStart(Plan.YEARLY, rates(listOf(year)), false))
+    }
+
+    @Test fun permanentReceiptIsNeverTreatedAsMissingWhenItsVerifierIsUnavailable() = runBlocking {
+        assertEquals(Access.Unknown, resolve(listOf(full), 100) { Access.Unknown })
+    }
 
     @Test fun mapsOnlyTheTwoConfiguredBasePlansAndUsesPlayLabels() {
         val result = rates(listOf(year, month, month.copy(introductory = true)))

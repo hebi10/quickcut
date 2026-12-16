@@ -447,6 +447,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var originalsFromSavedTimeline by mutableStateOf<List<String>>(emptyList())
         private set
+    internal var originalApprovalOutput: SingleExportSnapshot? = null
+        private set
 
     private var nextId = 1L
     private var exportJob: Job? = null
@@ -1011,6 +1013,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         activeExportRecord = null
         originalActionStatus = OriginalActionStatus.NONE
         originalsFromSavedTimeline = emptyList()
+        originalApprovalOutput = null
         page = QuickCutPage.EXPORTING
         isFinalizing = false
         progressPercent = null
@@ -1103,6 +1106,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun finishExport(uri: Uri, sources: List<String>) {
         completedUri = uri
         originalsFromSavedTimeline = if (originalAction == OriginalAction.KEEP) emptyList() else sources
+        originalApprovalOutput = activeExportRecord?.takeIf {
+            originalsFromSavedTimeline.isNotEmpty() && it.outputUri == uri.toString()
+        }
         originalActionStatus = if (originalAction == OriginalAction.KEEP) OriginalActionStatus.NONE
             else OriginalActionStatus.READY
         page = QuickCutPage.COMPLETED
@@ -1224,6 +1230,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         savedDateMode = SaveDateMode.CURRENT
         originalActionStatus = OriginalActionStatus.NONE
         originalsFromSavedTimeline = emptyList()
+        originalApprovalOutput = null
         errorMessage = null
         exportRecoveryNotice = null
         dismissRestoreNotice()

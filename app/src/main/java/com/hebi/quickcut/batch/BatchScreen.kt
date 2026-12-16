@@ -3,7 +3,6 @@ package com.hebi.quickcut.batch
 import com.hebi.quickcut.ui.CutIcons
 import com.hebi.quickcut.ui.CutSizes
 import android.app.Activity
-import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -79,6 +78,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hebi.quickcut.editor.OriginalAction
 import com.hebi.quickcut.editor.TrimInput
 import com.hebi.quickcut.editor.OriginalActionStatus
+import com.hebi.quickcut.editor.SingleExportSnapshot
 import com.hebi.quickcut.editor.formatTime
 import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.media.ExportMode
@@ -107,7 +107,7 @@ fun BatchScreen(
     model: BatchViewModel,
     onSelectVideos: () -> Unit,
     onBack: () -> Unit,
-    onApproveOriginals: (List<String>, Uri, OriginalAction) -> Unit,
+    onApproveOriginals: suspend (List<String>, List<SingleExportSnapshot>, OriginalAction) -> Unit,
     onHelp: (String) -> Unit = {},
 ) {
     val palette = LocalCutPalette.current
@@ -381,12 +381,21 @@ fun BatchScreen(
     LaunchedEffect(model.originalStatus, lifecycleState) {
         if (model.originalStatus == OriginalActionStatus.READY &&
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            val output = model.savedOutputForConfirmation
-            if (output == null) {
-                model.originalApprovalUnsupported("저장 결과가 없어 삭제하지 않았습니다.")
-            } else {
+            val sources = model.originalCandidates
+            val outputs = model.outputsForConfirmation
+            if (sources.isEmpty() || outputs.size != sources.size) {
+                model.originalApprovalUnsupported("저장 결과를 확인할 수 없어 원본을 유지했습니다.")
+                return@LaunchedEffect
+            }
+            try {
+                onApproveOriginals(sources, outputs, model.performedOriginalAction)
                 model.launchingOriginalApproval()
-                onApproveOriginals(model.originalCandidates, output, model.performedOriginalAction)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: UnsupportedOperationException) {
+                model.originalApprovalUnsupported(error.message ?: "원본 처리를 지원하지 않아 원본을 유지했습니다.")
+            } catch (_: Exception) {
+                model.originalApprovalUnsupported("저장본 또는 원본 처리 권한을 확인할 수 없어 원본을 유지했습니다.")
             }
         }
     }

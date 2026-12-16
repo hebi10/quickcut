@@ -90,7 +90,10 @@ import com.hebi.quickcut.media.MediaOperationDiagnostics
 import com.hebi.quickcut.settings.QuickCutSettings
 import com.hebi.quickcut.settings.QuickCutThemeMode
 import com.hebi.quickcut.settings.QuickTrimSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.hebi.quickcut.editor.QuickCutPage
 
 @Composable
@@ -195,19 +198,28 @@ fun QuickCutApp(
     ) { result ->
         model.onOriginalSystemResult(result.resultCode == Activity.RESULT_OK)
     }
-    LaunchedEffect(model.completedUri, model.originalActionStatus, lifecycleState, showBatch) {
+    LaunchedEffect(model.page, model.completedUri, model.originalActionStatus, lifecycleState, showBatch) {
         if (!showBatch && model.page == QuickCutPage.COMPLETED &&
             model.originalActionStatus == OriginalActionStatus.READY &&
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             try {
-                val output = model.completedUri ?: error("저장 결과를 확인할 수 없습니다.")
-                val request = OriginalMediaActions.prepareRequest(context,
-                    model.originalsFromSavedTimeline, output, model.originalAction)
+                val output = checkNotNull(model.originalApprovalOutput)
+                val sources = model.originalsFromSavedTimeline
+                val action = model.originalAction
+                val request = withContext(Dispatchers.IO) {
+                    OriginalMediaActions.prepareRequest(context, sources, listOf(output), action)
+                }
+                if (model.page != QuickCutPage.COMPLETED || model.originalApprovalOutput !== output ||
+                    model.originalActionStatus != OriginalActionStatus.READY || showBatch ||
+                    !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
                 model.markOriginalSystemPrompt()
                 originalActionLauncher.launch(request)
-            } catch (error: Exception) {
-                model.markOriginalUnsupported("편집 결과는 저장됐지만 원본은 삭제하지 않았습니다. " +
-                    (error.localizedMessage ?: "이 파일의 원본 처리가 지원되지 않습니다."))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: UnsupportedOperationException) {
+                model.markOriginalUnsupported(error.message ?: "원본 처리를 지원하지 않아 원본을 유지했습니다.")
+            } catch (_: Exception) {
+                model.markOriginalUnsupported("저장본 또는 원본 처리 권한을 확인할 수 없어 원본을 유지했습니다.")
             }
         }
     }
@@ -388,21 +400,17 @@ fun QuickCutApp(
                     showBatch = false
                 },
                 onHelp = showGuide,
-                onApproveOriginals = { sources, outputUri, action ->
-                    try {
-                        val request = OriginalMediaActions.prepareRequest(
-                            context = context,
-                            originalSources = sources,
-                            savedOutput = outputUri,
-                            action = action,
-                        )
-                        batchOriginalLauncher.launch(request)
-                    } catch (error: Exception) {
-                        batchModel.originalApprovalUnsupported(
-                            "편집 결과는 저장됐지만 원본은 삭제하지 않았습니다. " +
-                                (error.localizedMessage ?: "이 파일의 원본 처리가 지원되지 않습니다.")
-                        )
+                onApproveOriginals = { sources, outputs, action ->
+                    val request = withContext(Dispatchers.IO) {
+                        OriginalMediaActions.prepareRequest(context, sources, outputs, action)
                     }
+                    if (!showBatch || batchModel.originalStatus != OriginalActionStatus.READY ||
+                        batchModel.originalCandidates != sources || batchModel.outputsForConfirmation != outputs ||
+                        batchModel.performedOriginalAction != action ||
+                        !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        throw CancellationException("Original approval is no longer current")
+                    }
+                    batchOriginalLauncher.launch(request)
                 },
             )
         } else when (model.page) {

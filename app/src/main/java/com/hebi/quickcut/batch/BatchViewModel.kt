@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import com.hebi.quickcut.export.ExportWorkMonitor
 import com.hebi.quickcut.editor.OriginalAction
 import com.hebi.quickcut.editor.OriginalActionStatus
+import com.hebi.quickcut.editor.SingleExportSnapshot
 import com.hebi.quickcut.media.MediaReader
 import com.hebi.quickcut.media.MediaOperationDiagnostics
 import com.hebi.quickcut.media.OriginalMediaDates
@@ -514,10 +515,19 @@ class BatchViewModel internal constructor(
         else sourceUrisSavedThisRun.distinct().filter { candidate ->
             files.any { it.uri == candidate && it.status == BatchFileStatus.SAVED }
         }
-    val savedOutputForConfirmation: Uri?
-        get() = files.firstOrNull {
-            it.status == BatchFileStatus.SAVED && it.uri in originalCandidates
-        }?.savedOutputUri?.let(Uri::parse)
+    internal val outputsForConfirmation: List<SingleExportSnapshot>
+        get() {
+            val saved = files.associateBy { it.uri }
+            return originalCandidates.map { source ->
+                val row = saved[source] ?: return emptyList()
+                SingleExportSnapshot(
+                    row.savedOutputUri ?: return emptyList(),
+                    row.outputExpectedDurationMs ?: return emptyList(),
+                    row.outputExpectedAudio ?: return emptyList(),
+                    row.outputExpectedDateMs,
+                )
+            }
+        }
 
     fun loadTemplates(context: Context) {
         if (stored) return

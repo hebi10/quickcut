@@ -23,6 +23,9 @@ fi
 
 output=quickcut-design-review
 mkdir -p "$output"/{original,ko-KR}
+STORE_AUDIO_ENTRIES=$(adb exec-out run-as com.hebi.quickcut cat files/store-audio-entries.txt)
+[[ "$STORE_AUDIO_ENTRIES" == 1 || "$STORE_AUDIO_ENTRIES" == 2 ]]
+export STORE_AUDIO_ENTRIES
 for n in 01 02 03 04 05 06 07 08; do
   timeout 20s adb exec-out run-as com.hebi.quickcut cat "files/store-005/$n.png" > "$output/original/$n.png"
   # Drop only the opaque alpha channel. No layout replacement, text overlay or rescaling.
@@ -69,6 +72,7 @@ for stage in ('original', 'ko-KR'):
 manifest = dict(commit=os.environ['GITHUB_SHA'], run=os.environ['GITHUB_RUN_ID'], api=36,
                 emulator='pixel_6', density=320, dimensions=[1080, 1920], locale='ko-KR',
                 media='QuickCut coastal artwork, generated MP4/AAC samples',
+                audio_screen_entries=int(os.environ['STORE_AUDIO_ENTRIES']),
                 published=False, screenshots=screens)
 (directory / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
 print("Verified 8 XML cases, 8 original captures and 8 Korean RGB24 candidates.")

@@ -202,10 +202,22 @@ class StoreScenes {
 
     @Test fun audio() {
         val clip = VideoClip(1, source(8).toString(), 8_000, hasAudio = true)
-        show(false) { AudioEditorScreen(clip, onApply = { _, _ -> }, onCancel = {}) }
-        compose.waitUntil(25_000L) {
-            compose.onAllNodesWithTag("audio-waveform").fetchSemanticsNodes().isNotEmpty()
+        val entry = androidx.compose.runtime.mutableIntStateOf(1)
+        show(false) {
+            androidx.compose.runtime.key(entry.intValue) {
+                AudioEditorScreen(clip, onApply = { _, _ -> }, onCancel = {})
+            }
         }
+        fun has(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        compose.waitUntil(25_000L) { has("audio-waveform") || has("audio-waveform-unavailable") }
+        if (has("audio-waveform-unavailable")) {
+            // Reopen the same screen once on explicit analysis failure, with the original audio.
+            compose.runOnIdle { entry.intValue = 2 }
+            compose.waitForIdle()
+            compose.waitUntil(25_000L) { has("audio-waveform") || has("audio-waveform-unavailable") }
+        }
+        compose.onNodeWithTag("audio-waveform").assertExists()
+        File(app.filesDir, "store-audio-entries.txt").writeText(entry.intValue.toString())
         setSlider("audio-volume", 75f)
         compose.onNodeWithTag("audio-fade-toggle").performScrollTo().performClick()
         setSlider("audio-fade-in", 1f)

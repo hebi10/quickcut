@@ -37,7 +37,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -55,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -64,7 +62,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
@@ -78,11 +75,11 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.hebi.quickcut.editor.EditorViewModel
 import com.hebi.quickcut.editor.EditTimeline
+import com.hebi.quickcut.editor.OriginalAction
 import com.hebi.quickcut.editor.TrimInput
 import com.hebi.quickcut.editor.TrimInput.millisValue
 import com.hebi.quickcut.editor.TrimInput.secondsText
 import com.hebi.quickcut.editor.VideoClip
-import com.hebi.quickcut.editor.formatTime
 import com.hebi.quickcut.media.ExportStage
 import com.hebi.quickcut.media.MediaOperationDiagnostics
 import kotlinx.coroutines.CancellationException
@@ -103,6 +100,8 @@ fun QuickTrimScreen(
     onSaveOptions: () -> Unit,
     onHelp: (String) -> Unit = {},
     onFastSave: (() -> Unit)? = null,
+    originalAction: OriginalAction = OriginalAction.KEEP,
+    onSaveProject: (() -> Unit)? = null,
 ) {
     val palette = LocalCutPalette.current
     val clip = model.timeline.clips.singleOrNull() ?: return
@@ -284,10 +283,33 @@ fun QuickTrimScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize().background(palette.background)) {
         val fontScale = LocalDensity.current.fontScale
-        val compactHeader = maxWidth < 400.dp || (fontScale >= 1.5f && maxWidth < 600.dp)
-        val sideBySide = maxWidth >= 480.dp && maxWidth > maxHeight &&
-            maxWidth / fontScale >= 480.dp
-        val showFirstVisitBanner = maxHeight >= 480.dp
+        val compactHeader = maxWidth / fontScale < 350.dp && maxHeight >= 480.dp
+        val sideBySide = maxWidth > maxHeight && maxWidth >= 480.dp &&
+            (maxWidth / fontScale >= 480.dp || maxHeight < 480.dp)
+        val controls: @Composable (Modifier) -> Unit = { controlsModifier ->
+            QuickTrimControls(
+                clip, leadingText, trailingText, valid, canSave,
+                ::changeLeading, ::changeTrailing,
+                onRangeChange = { start, end ->
+                    val lead = secondsText(start)
+                    val tail = secondsText(clip.sourceDurationMs - end)
+                    leadingText = lead
+                    trailingText = tail
+                    updateTrim(lead, tail)
+                },
+                onToggleMute = {
+                    model.toggleMute()
+                    settings.saveQuick(settings.loadQuick().copy(muteAudio = !clip.muted))
+                },
+                onSnap = model::snapTrim,
+                onSave = { saveValidated(onSave) },
+                onSaveOptions = { saveValidated(onSaveOptions) },
+                onFastSave = onFastSave?.let { { saveValidated(it) } },
+                originalAction = originalAction,
+                onKeepOriginal = { settings.saveOriginalAction(OriginalAction.KEEP) },
+                modifier = controlsModifier,
+            )
+        }
         Column(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxWidth()
                 .background(palette.surface)
@@ -299,12 +321,17 @@ fun QuickTrimScreen(
                     IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                         Icon(CutIcons.Back, contentDescription = "뒤로가기")
                     }
-                    Icon(CutIcons.Trim, contentDescription = null,
-                        tint = palette.secondaryAccent, modifier = Modifier.size(CutSizes.icon))
-                    Spacer(Modifier.width(8.dp))
                     Text("빠른 자르기", color = palette.primaryText,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f))
+                    if (onSaveProject != null) {
+                        IconButton(onClick = {
+                            preview.pause()
+                            onSaveProject()
+                        }) {
+                            Icon(CutIcons.Projects, contentDescription = "편집 내용 저장")
+                        }
+                    }
                     IconButton(onClick = { onHelp("quick") },
                         modifier = Modifier.size(48.dp).testTag("quick-help")) {
                         Icon(CutIcons.Info, contentDescription = "빠른 자르기 사용법")
@@ -316,61 +343,19 @@ fun QuickTrimScreen(
                         Modifier.fillMaxWidth().padding(bottom = 8.dp))
                 }
             }
-            if (showFirstVisitBanner) {
-                FirstVisitGuideBanner("quick", onHelp,
-                    modifier = Modifier.padding(horizontal = CutSpacing.sm, vertical = 4.dp))
+            previewFailure?.let { message ->
+                PreviewRecoveryNotice(message, onRetry = retryPreview)
             }
-        previewFailure?.let { message ->
-            PreviewRecoveryNotice(message, onRetry = retryPreview)
-        }
             if (sideBySide) {
                 Row(Modifier.fillMaxWidth().weight(1f)) {
                     QuickPreview(player, isPlaying, clip.durationMs, model.playPositionMs,
                         onPlay, preview::seek, Modifier.weight(1f).fillMaxHeight(), output, outputChanged)
-                    QuickTrimControls(
-                        clip, leadingText, trailingText, valid, canSave,
-                        ::changeLeading, ::changeTrailing,
-                        onRangeChange = { start, end ->
-                            val lead = secondsText(start)
-                            val tail = secondsText(clip.sourceDurationMs - end)
-                            leadingText = lead
-                            trailingText = tail
-                            updateTrim(lead, tail)
-                        },
-                        onToggleMute = {
-                            model.toggleMute()
-                            settings.saveQuick(settings.loadQuick().copy(muteAudio = !clip.muted))
-                        },
-                        onSnap = model::snapTrim,
-                        onSave = { saveValidated(onSave) },
-                        onSaveOptions = { saveValidated(onSaveOptions) },
-                        onFastSave = onFastSave?.let { { saveValidated(it) } },
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    )
+                    controls(Modifier.weight(1f).fillMaxHeight())
                 }
             } else {
                 QuickPreview(player, isPlaying, clip.durationMs, model.playPositionMs,
                     onPlay, preview::seek, Modifier.fillMaxWidth().weight(1f), output, outputChanged)
-                QuickTrimControls(
-                    clip, leadingText, trailingText, valid, canSave,
-                    ::changeLeading, ::changeTrailing,
-                    onRangeChange = { start, end ->
-                        val lead = secondsText(start)
-                        val tail = secondsText(clip.sourceDurationMs - end)
-                        leadingText = lead
-                        trailingText = tail
-                        updateTrim(lead, tail)
-                    },
-                    onToggleMute = {
-                        model.toggleMute()
-                        settings.saveQuick(settings.loadQuick().copy(muteAudio = !clip.muted))
-                    },
-                    onSnap = model::snapTrim,
-                    onSave = { saveValidated(onSave) },
-                    onSaveOptions = { saveValidated(onSaveOptions) },
-                    onFastSave = onFastSave?.let { { saveValidated(it) } },
-                    modifier = Modifier.fillMaxWidth().weight(1.4f),
-                )
+                controls(Modifier.fillMaxWidth().weight(1.24f))
             }
         }
     }
@@ -380,6 +365,7 @@ fun QuickTrimScreen(
 private fun DetailedEditButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LocalCutPalette.current
     OutlinedButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = CutSpacing.sm),
         shape = CutShape, border = BorderStroke(1.dp, palette.border),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.secondaryText)) {
         Icon(CutIcons.Detailed, contentDescription = null, modifier = Modifier.size(CutSizes.icon))
@@ -403,7 +389,7 @@ private fun QuickPreview(
 ) {
     val palette = LocalCutPalette.current
     Column(modifier.padding(horizontal = CutSpacing.md)) {
-        Text("영상 미리보기", color = palette.secondaryText,
+        Text("결과 미리보기", color = palette.secondaryText,
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(bottom = CutSpacing.sm))
         Box(Modifier.weight(1f).fillMaxWidth().clip(CutShape).background(Color.Black)
@@ -478,6 +464,8 @@ private fun QuickTrimControls(
     onSave: () -> Unit,
     onSaveOptions: () -> Unit,
     onFastSave: (() -> Unit)?,
+    originalAction: OriginalAction,
+    onKeepOriginal: () -> Unit,
     modifier: Modifier,
 ) {
     val palette = LocalCutPalette.current
@@ -488,128 +476,12 @@ private fun QuickTrimControls(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-                Text("자르기 범위", color = palette.primaryText,
-                    style = MaterialTheme.typography.titleMedium)
-                Column(
-                    modifier = Modifier.fillMaxWidth()
-                        .background(palette.surface, CutShape)
-                        .padding(CutSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(CutSpacing.xs),
-                ) {
-                    ClipThumbnail(clip.uri, clip.startMs,
-                        Modifier.fillMaxWidth().height(56.dp))
-                    if (clip.sourceDurationMs >= 100L) {
-                        RangeSlider(
-                            value = clip.startMs.toFloat()..clip.endMs.toFloat(),
-                            onValueChange = { range ->
-                                val start = range.start.toLong().coerceAtLeast(0L)
-                                val end = range.endInclusive.toLong()
-                                    .coerceAtMost(clip.sourceDurationMs)
-                                if (end - start >= 100L) onRangeChange(start, end)
-                            },
-                            valueRange = 0f..clip.sourceDurationMs.toFloat(),
-                            modifier = Modifier.fillMaxWidth()
-                                .semantics { contentDescription = "자르기 구간 조절" },
-                        )
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("시작 " + formatTime(clip.startMs),
-                            color = palette.secondaryText,
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.labelMedium)
-                        Text("끝 " + formatTime(clip.endMs),
-                            color = palette.secondaryText,
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-                if (LocalDensity.current.fontScale >= 1.5f) {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .background(palette.surface, CutPanelShape)
-                        .border(1.dp, palette.border, CutPanelShape)
-                        .padding(CutSpacing.lg)
-                        .testTag("ui04a-quick-result-summary"),
-                    verticalArrangement = Arrangement.spacedBy(CutSpacing.sm),
-                ) {
-                    Text("선택한 영상", color = palette.secondaryAccent,
-                        style = MaterialTheme.typography.titleSmall)
-                    Row(Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("원본 길이", color = palette.secondaryText,
-                            style = MaterialTheme.typography.bodySmall)
-                        Text(formatTime(clip.sourceDurationMs), color = palette.primaryText,
-                            style = MaterialTheme.typography.titleSmall)
-                    }
-                    Row(Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("남길 구간", color = palette.secondaryText,
-                            style = MaterialTheme.typography.bodySmall)
-                        Text(formatTime(clip.startMs) + " – " + formatTime(clip.endMs),
-                            color = palette.primaryText,
-                            style = MaterialTheme.typography.titleSmall)
-                    }
-                    Row(Modifier.fillMaxWidth()
-                        .background(palette.accentMuted, CutSmallShape)
-                        .padding(CutSpacing.md),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("결과 영상", color = palette.secondaryAccent,
-                            style = MaterialTheme.typography.titleSmall)
-                        Text(formatTime(clip.durationMs), color = palette.primaryText,
-                            style = MaterialTheme.typography.titleMedium)
-                    }
-                }
-                } else {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .background(palette.surface, CutPanelShape)
-                        .border(1.dp, palette.border, CutPanelShape)
-                        .padding(CutSpacing.md)
-                        .testTag("ui04a-quick-result-summary"),
-                    verticalArrangement = Arrangement.spacedBy(CutSpacing.sm),
-                ) {
-                    Text("선택한 영상", color = palette.secondaryAccent,
-                        style = MaterialTheme.typography.titleSmall)
-                    Row(Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(CutSpacing.sm),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(CutSpacing.xs)) {
-                            Text("원본 길이", color = palette.secondaryText,
-                                style = MaterialTheme.typography.bodySmall)
-                            Text(formatTime(clip.sourceDurationMs), color = palette.primaryText,
-                                style = MaterialTheme.typography.titleSmall)
-                        }
-                        Column(Modifier.weight(1.35f),
-                            verticalArrangement = Arrangement.spacedBy(CutSpacing.xs)) {
-                            Text("남길 구간", color = palette.secondaryText,
-                                style = MaterialTheme.typography.bodySmall)
-                            Text(formatTime(clip.startMs) + " – " + formatTime(clip.endMs),
-                                color = palette.primaryText,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 2)
-                        }
-                        Column(Modifier.weight(1f)
-                            .background(palette.accentMuted, CutSmallShape)
-                            .padding(CutSpacing.sm),
-                            verticalArrangement = Arrangement.spacedBy(CutSpacing.xs)) {
-                            Text("결과 영상", color = palette.secondaryAccent,
-                                style = MaterialTheme.typography.bodySmall)
-                            Text(formatTime(clip.durationMs), color = palette.primaryText,
-                                style = MaterialTheme.typography.titleSmall)
-                        }
-                    }
-                }
-                }
+                QuickTrimRange(clip, onRangeChange)
                 HorizontalDivider(color = palette.border)
-                Text("삭제 시간 조절", color = palette.primaryText,
+                Text("원본에서 자를 시간", color = palette.primaryText,
                     style = MaterialTheme.typography.titleSmall)
                 TrimSecondsRow(
-                    label = "앞부분 삭제",
+                    label = "앞에서 자를 시간",
                     value = leadingText,
                     onValueChange = onLeadingChange,
                     onStep = { delta ->
@@ -620,7 +492,7 @@ private fun QuickTrimControls(
                     },
                 )
                 TrimSecondsRow(
-                    label = "뒷부분 삭제",
+                    label = "뒤에서 자를 시간",
                     value = trailingText,
                     onValueChange = onTrailingChange,
                     onStep = { delta ->
@@ -665,6 +537,15 @@ private fun QuickTrimControls(
                     Text("최대 1초 차이의 추천 구간을 적용할 수 있습니다. 원본은 유지합니다.",
                         color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
                 }
+                if (originalAction != OriginalAction.KEEP) {
+                    Text("원본을 옮기거나 삭제하면 이 영상을 사용한 프로젝트가 열리지 않을 수 있습니다.",
+                        color = palette.warning, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(
+                        onClick = onKeepOriginal, shape = CutShape,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = CutSizes.touchTarget)
+                            .testTag("quick-keep-original"),
+                    ) { Text("원본 유지로 변경") }
+                }
                 Text("저장 전 처리 방식을 확인합니다. 마지막 시간 설정은 자동으로 저장됩니다.",
                     color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(
@@ -687,7 +568,17 @@ private fun QuickTrimControls(
                 Icon(CutIcons.Save, contentDescription = null,
                     modifier = Modifier.size(CutSizes.icon))
                 Spacer(Modifier.width(CutSpacing.sm))
-                Text("영상 저장", fontWeight = FontWeight.SemiBold)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("영상 저장", fontWeight = FontWeight.SemiBold)
+                    val note = when (originalAction) {
+                        OriginalAction.KEEP -> "원본 유지 · 새 MP4"
+                        OriginalAction.TRASH -> "원본 휴지통 이동 요청 예정"
+                        OriginalAction.DELETE -> "원본 영구 삭제 요청 예정"
+                    }
+                    Text(note, style = MaterialTheme.typography.labelMedium,
+                        modifier = if (originalAction != OriginalAction.KEEP)
+                            Modifier.testTag("quick-original-warning") else Modifier)
+                }
         }
         }
 }

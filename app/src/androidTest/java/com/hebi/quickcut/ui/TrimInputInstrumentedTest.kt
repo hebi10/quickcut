@@ -11,6 +11,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -557,8 +559,11 @@ class TrimInputInstrumentedTest {
         composeRule.onNodeWithText("현재 " + formatTime(123L)).assertIsDisplayed()
         composeRule.onNodeWithText("전체 " + formatTime(2_111L)).assertIsDisplayed()
         composeRule.onNodeWithContentDescription("결과 미리보기 위치").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("자르기 구간 조절").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("원본 유지 · 새 MP4").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("재생").assertIsDisplayed()
         composeRule.onNodeWithText("남길 구간").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("원본 길이").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(formatTime(234L) + " – " + formatTime(2_345L))
             .performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("결과 영상").performScrollTo().assertIsDisplayed()
@@ -650,8 +655,19 @@ class TrimInputInstrumentedTest {
 
     @Test
     fun narrowQuickTrimWithLargeFontKeepsSaveOptionsReachable() {
-        showConstrainedQuick(width = 320, height = 640)
-
+        val previous = settings.loadOriginalAction()
+        try {
+            settings.saveOriginalAction(OriginalAction.DELETE)
+            showConstrainedQuick(width = 320, height = 640)
+            composeRule.onNodeWithText("원본 영구 삭제 요청 예정").assertIsDisplayed()
+            composeRule.onNodeWithTag("quick-keep-original").performScrollTo().assertIsDisplayed().performClick()
+            composeRule.runOnIdle { assertEquals(OriginalAction.KEEP, settings.loadOriginalAction()) }
+            composeRule.waitUntil(5_000L) {
+                composeRule.onAllNodes(hasText("원본 영구 삭제 요청 예정")).fetchSemanticsNodes().isEmpty()
+            }
+        } finally {
+            settings.saveOriginalAction(previous)
+        }
         composeRule.onNodeWithText("영상 저장").assertIsDisplayed().assertIsEnabled()
         composeRule.onNodeWithText("저장 옵션 · 날짜 및 원본 처리")
             .performScrollTo().assertIsDisplayed().assertIsEnabled()
@@ -676,7 +692,9 @@ class TrimInputInstrumentedTest {
             ) {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(2f)) {
                     QuickCutTheme {
-                        QuickTrimScreen(model, settings, {}, {}, {}, {})
+                        val original = remember(settings) { settings.observeOriginalAction() }
+                            .collectAsState(initial = settings.loadOriginalAction())
+                        QuickTrimScreen(model, settings, {}, {}, {}, {}, originalAction = original.value)
                     }
                 }
             }

@@ -25,15 +25,18 @@ import com.hebi.quickcut.media.MediaReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+// A strip and the selection list can enter composition together. Limit simultaneous decoders.
+private val frameDispatcher = Dispatchers.IO.limitedParallelism(2)
+
 @Composable
-fun ClipThumbnail(uri: String, timeMs: Long, modifier: Modifier = Modifier) {
+fun ClipThumbnail(uri: String, timeMs: Long, modifier: Modifier = Modifier, exact: Boolean = false) {
     val palette = LocalCutPalette.current
     val context = LocalContext.current
-    val sampledTimeMs = timeMs / 2_000L * 2_000L
-    var frame by remember(uri, sampledTimeMs) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(uri, sampledTimeMs) {
-        val bitmap = withContext(Dispatchers.IO) {
-            MediaReader.thumbnail(context.applicationContext, Uri.parse(uri), sampledTimeMs)
+    val sampledTimeMs = if (exact) timeMs else timeMs / 2_000L * 2_000L
+    var frame by remember(uri, sampledTimeMs, exact) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(uri, sampledTimeMs, exact) {
+        val bitmap = withContext(frameDispatcher) {
+            MediaReader.thumbnail(context.applicationContext, Uri.parse(uri), sampledTimeMs, exact)
         }
         frame = bitmap?.asImageBitmap()
     }

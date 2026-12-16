@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
@@ -31,6 +32,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -43,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.quickcut.editor.TextLayer
+import com.hebi.quickcut.editor.TextLayerColor
 import com.hebi.quickcut.editor.VideoClip
 import java.io.File
 import org.junit.After
@@ -70,13 +73,14 @@ class Stage18TextEditorScreensInstrumentedTest {
 
     @Test fun textEditEmptyEntrySelectedColorAndTimingCapture() {
         val clip = VideoClip(1, Uri.fromFile(source).toString(), 3_000)
+        var applied: List<TextLayer>? = null
         var theme by mutableStateOf(QuickCutThemeMode.LIGHT)
         // Gesture tests must use the emulator's real visible window. ForcedSize is
         // reserved for the separate layout/large-font screenshot scenario below.
         compose.setContent {
             QuickCutTheme(modeOverride = theme) {
                 Box(Modifier.fillMaxSize().background(LocalCutPalette.current.background).safeDrawingPadding()) {
-                    TextEditorScreen(clip, onApply = {}, onCancel = {})
+                    TextEditorScreen(clip, onApply = { applied = it }, onCancel = {})
                 }
             }
         }
@@ -97,14 +101,26 @@ class Stage18TextEditorScreensInstrumentedTest {
         compose.onNodeWithTag("ui05a-selected-text-layer").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("text-invalid").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("text-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("text-layer-input").performTextReplacement("가".repeat(33))
+        compose.onNodeWithTag("text-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("text-selected-frame").assertDoesNotExist()
+        compose.onNodeWithTag("text-layer-input").performTextReplacement("하나\n둘\n셋\n넷")
+        compose.onNodeWithTag("text-apply").assertIsNotEnabled()
+        val atLimit = List(3) { "가".repeat(26) }.joinToString("\n")
+        compose.onNodeWithTag("text-layer-input").performTextReplacement(atLimit + "나")
+        compose.onNodeWithTag("text-layer-input").assertTextContains(atLimit)
+        compose.onNodeWithTag("text-apply").assertIsEnabled()
+        compose.onNodeWithTag("text-layer-input").performTextReplacement("")
         compose.onNodeWithTag("text-layer-input").performTextInput("테스트 영상 문구")
         compose.onNodeWithTag("text-apply").assertIsEnabled()
         hideImeAndWait()
         compose.onNodeWithTag("text-layer-input").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("text-apply").assertIsDisplayed().assertIsEnabled()
         capture("stage18_text_selected.png")
+        compose.onNodeWithTag("text-selected-frame").performScrollTo().assertIsDisplayed()
+            .performTouchInput { swipe(center, Offset(center.x * 1.7f, center.y)) }
         compose.onNodeWithTag("text-section-style").performScrollTo().performClick()
-        compose.onNodeWithTag("text-color-YELLOW").performScrollTo().performClick()
+        compose.onNodeWithTag("text-color-YELLOW").performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithTag("text-section-timing").performScrollTo().performClick()
         hideImeAndWait()
         compose.onNodeWithTag("text-layer-timing").performScrollTo()
@@ -122,6 +138,13 @@ class Stage18TextEditorScreensInstrumentedTest {
         compose.runOnIdle { theme = QuickCutThemeMode.DARK }
         compose.onNodeWithTag("text-apply").assertIsDisplayed().assertIsEnabled()
         Ui07aVisualEvidence.capture("ui07a_dark_text.png")
+        compose.onNodeWithTag("text-apply").performClick()
+        compose.runOnIdle {
+            val layer = checkNotNull(applied).single()
+            check(layer.x > 0.5f) { "Dragging right must move the selected layer in the video" }
+            assertEquals(TextLayerColor.YELLOW, layer.color)
+            assertEquals("테스트 영상 문구", layer.text)
+        }
     }
 
     @Test fun largeFontTabletRendersPinnedApplyAndMultipleLayers() {
@@ -148,8 +171,8 @@ class Stage18TextEditorScreensInstrumentedTest {
         compose.onNodeWithTag("text-apply").assertIsDisplayed()
         compose.onNodeWithTag("text-apply").assertIsEnabled()
         capture("stage18_text_largefont.png")
-        // The layer row scrolls horizontally inside a vertical editor. Bring
-        // both axes into view before targeting a button on the scaled tablet.
+        // Bring the selector into view and confirm both selection and input
+        // before changing a draft on the scaled tablet.
         compose.onNodeWithTag("ui05a-selected-text-layer").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("text-layer-2").performScrollTo().assertIsDisplayed().assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick) { click -> check(click()) }
@@ -161,6 +184,9 @@ class Stage18TextEditorScreensInstrumentedTest {
         compose.onNodeWithTag("ui05a-text-timing-fields").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("text-end-seconds").performScrollTo().performTextReplacement("1.5")
         compose.onNodeWithTag("text-apply").assertIsNotEnabled()
+        compose.onNodeWithTag("text-layer-1").assertIsNotEnabled()
+        compose.onNodeWithTag("text-layer-add").assertIsNotEnabled()
+        compose.onNodeWithTag("text-layer-remove").assertIsNotEnabled()
         compose.runOnIdle { visible = false }
         compose.onNodeWithTag("text-apply").assertDoesNotExist()
         compose.runOnIdle { visible = true }
@@ -168,7 +194,11 @@ class Stage18TextEditorScreensInstrumentedTest {
         compose.onNodeWithTag("text-layer-2").assertIsSelected()
         compose.onNodeWithTag("text-start-seconds").assertTextContains("0.2")
         compose.onNodeWithTag("text-end-seconds").assertTextContains("1.5")
+        compose.onNodeWithTag("text-layer-remove").assertIsNotEnabled()
+        hideImeAndWait()
         compose.onNodeWithTag("text-time-apply").performScrollTo().performClick()
+        compose.onNodeWithTag("text-layer-1").assertIsEnabled()
+        compose.onNodeWithTag("text-layer-remove").assertIsEnabled()
         compose.onNodeWithTag("text-apply").assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(clip.textLayers.first(), applied?.first())

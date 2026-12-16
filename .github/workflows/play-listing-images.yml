@@ -32,7 +32,7 @@ on:
         type: string
         required: false
       apply:
-        description: Upload the approved icon, feature graphic and eight Korean phone screenshots
+        description: Apply the approved Korean store listing configuration and images
         required: true
         type: boolean
         default: false
@@ -54,7 +54,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify exact assets and PNG dimensions
+      - name: Verify listing configuration, approved assets and PNG dimensions
         run: python3 scripts/publish-play-listing-images.py --check-only
       - name: Exercise safe publisher decisions without network calls
         run: python3 scripts/test-play-listing-images.py
@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           python3 scripts/verify-release-gate.py --mode play
           if ! grep -qx 'ready=true' "$GITHUB_OUTPUT"; then
-            echo "::error::Exact main HEAD is not fully verified; Play images were not edited."
+            echo "::error::Verify the current main commit before applying the Korean Play listing update."
             exit 1
           fi
       - name: OPS-06 require approved KST batch, source and store-only request
@@ -126,7 +126,7 @@ jobs:
           access_token_scopes: https://www.googleapis.com/auth/androidpublisher
           create_credentials_file: false
           export_environment_variables: false
-      - name: Apply the existing ko-KR listing images in one non-retrying edit
+      - name: Apply the approved Korean Play listing in one edit
         env:
           PLAY_ACCESS_TOKEN: ${{ steps.auth_wif.outputs.access_token || steps.auth_json.outputs.access_token }}
         run: python3 scripts/publish-play-listing-images.py --publish

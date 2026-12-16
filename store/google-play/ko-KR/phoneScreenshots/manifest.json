@@ -1,89 +1,115 @@
 {
-  "artifact": "QuickCut Korean Play phone screenshots (actual Android captures with generated coastal artwork)",
+  "artifact": "QuickCut Google Play 한국어 휴대전화 설명 이미지",
   "locale": "ko-KR",
+  "store_title": "퀵컷 - 동영상 자르기 · 일괄 편집",
   "dimensions": [
     1080,
     1920
   ],
-  "source_commit": "21de836b76edae4643cae4a002aca1a131c5fb46",
-  "source_run": "https://github.com/hebi10/quickcut/actions/runs/46802666910",
+  "source_commit": "e7eac8e3bfa2f3f4b5f8ac3fd6d55f25924d2e91",
+  "app_source_commit": "2519f73362a73f050202659b114f280c1fcb029a",
+  "app_source_tree": "8e498a95d261857680f81a4fe5f7f5eedc408e77",
+  "source_run": "https://github.com/hebi10/quickcut/actions/runs/49729349629",
   "source_api": 36,
-  "final_copy": "2026-12-02",
-  "publish_gate": "Exact-new-main Android build and API 29/35/36 emulator success; OPS-06 explicit store approval.",
+  "final_copy": "2026-12-16",
+  "layout_art": {
+    "generator": "ImageGen",
+    "file": "background.png",
+    "sha256": "a84b831e2449fffdecd25a49d573d5b1a3e7dad77f1ddd10e7aa1208cc960353",
+    "prompt": "Use case: ads-marketing. Create one text-free premium photographic background for the Korean video editor QuickCut, to be used repeatedly behind the editor's real screenshots and on its Play Store feature graphic. 3:2 horizontal landscape image, very wide-feeling aerial photograph of the Gangneung coastline in Korea, deep ink navy water transitioning into submerged teal rock and a few precise narrow sea-foam lines. A dark stone peninsula and a thin wave are concentrated on the FAR RIGHT 35 percent. The left 60 percent must be subdued, nearly solid deep ink charcoal navy open water, clean, slightly textured, low contrast, so large white Korean type can eventually be placed there. Keep upper-left and center-left equally dark and calm. Cool muted petrol teal plus black, tiny natural highlights, believable photography, no gradients added over the photograph, no oversaturation. Intentional calm visual field, medium-altitude perpendicular top-down drone shot. Zero typography, no color bars, no framing devices, no overlays, no symbols, no people, no buildings, no watermark. The photo is a decorative backdrop, not a screenshot or a full poster.",
+    "app_preview_treatment": "실제 앱 화면에서 기기 상태 표시줄과 탐색 영역을 제외한 부분을 비율에 맞춰 배치했습니다."
+  },
+  "feature_graphic": {
+    "name": "featureGraphic.png",
+    "dimensions": [
+      1024,
+      500
+    ],
+    "source_filename": "01.png",
+    "source_sha256": "f021cffc15c58387dc0329854711f3eed58f32a8756e12d60cebc660fdfd8441",
+    "sha256": "981de15ddda44d3d8efc866ea19bbed78e644a867906962b161d8b9579f6ee59",
+    "alt": "퀵컷 동영상 자르기 · 일괄 편집 제목과 해변 영상을 자르는 앱 화면"
+  },
   "screenshots": [
     {
       "number": 1,
       "name": "01.png",
-      "title": "영상 편집을 간편하게",
-      "source_filename": "stage13_home_populated.png",
-      "source_sha256": "aa3b2954a8696c6d5ed83a04c39cca5d6915e84179fc57d4520b62a02ff3a619",
-      "sha256": "b0edb1e594c162378b794261d679fde64934cdde631cb8d0a82188c8d3a760dc",
-      "git_blob_sha": "ef6a4f36da89b4d40803a6d46b2fab091a3b310f"
+      "title": "원하는 장면만 남기기",
+      "caption": "남길 구간과 결과 길이를 확인하고 저장",
+      "alt": "8초 영상에서 2초부터 6.5초까지 골라 4.5초로 저장하는 빠른 자르기 화면",
+      "source_filename": "01.png",
+      "source_sha256": "f021cffc15c58387dc0329854711f3eed58f32a8756e12d60cebc660fdfd8441",
+      "sha256": "ec87b16ccab7377aa609623106e158566896379174b46d12d50f7dea4d9a58ed"
     },
     {
       "number": 2,
       "name": "02.png",
-      "title": "빠른 자르기",
-      "source_filename": "editor_design_quick_trim.png",
-      "source_sha256": "bd2d2657c479d79fb0a7a4445bd9fe30de87f085bbbbf1abdaf8e99a25dee8b9",
-      "sha256": "35e4bd27dc68a348508bb8c00b17a6c963c5884c7044fddbf9fff8a339396964",
-      "git_blob_sha": "d1ac39e040687063cd91f71aece0be0580e97a8b"
+      "title": "여러 영상을 한 번에",
+      "caption": "모든 영상에 같은 자르기 설정 적용",
+      "alt": "영상 네 편의 앞과 뒤를 각각 3초씩 자르는 일괄 편집 설정",
+      "source_filename": "02.png",
+      "source_sha256": "7a123298ac587683b18689fa140d87396ee2caa19a3afbe4d9f3c23a84afe52f",
+      "sha256": "04a3cad984b5ec99e4047dcb8b6e63fd7bd62009eea3bf9b985b1cebbdc31396"
     },
     {
       "number": 3,
       "name": "03.png",
-      "title": "타임라인 상세 편집",
-      "source_filename": "editor_design_detailed.png",
-      "source_sha256": "1eb2933c176ab2fa6f6400972584fa5544ee1d3c0835fef9b793a040ae99d971",
-      "sha256": "4ae44c9ce0fc8713d298b295fdb4f58a98b40d3a97eaca1efe16823f7abf3ae1",
-      "git_blob_sha": "f5163fb8cd027b8c8371591bad1ed0ea86706f7e"
+      "title": "한 영상에서 여러 장면",
+      "caption": "고른 구간을 각각의 영상으로 저장",
+      "alt": "한 영상에서 고른 세 구간의 첫 프레임과 시간, 개별 저장 버튼",
+      "source_filename": "03.png",
+      "source_sha256": "1e4e524daa42dd968e34b672d609f940ab54ec8dafa5731e241327d20f5ef219",
+      "sha256": "3ad7676e2c69349fbc961f6525874c17428a239b49fcff4effdcca28a3549fe1"
     },
     {
       "number": 4,
       "name": "04.png",
-      "title": "파일별 일괄 편집",
-      "source_filename": "editor_design_batch_selected.png",
-      "source_sha256": "0ae9f3390df0589a0ace4e663138ca6a7a0c1cd1965050c8edc8299cf7ca9f7e",
-      "sha256": "0e3e34c043b63e739b1ce0ffd5f58cf13b84875b40728bd85fac5debbb237dec",
-      "git_blob_sha": "24e6c883169187c79de9f85dccc2352be4881dc1"
+      "title": "클립을 이어 붙이기",
+      "caption": "타임라인에서 분할하고 순서 변경",
+      "alt": "두 클립의 재생 위치와 선택 범위, 분할·순서 변경 도구가 보이는 상세 편집 화면",
+      "source_filename": "04.png",
+      "source_sha256": "f1b991c5195ee38fdf68a610a4a071b4c12cfccdacd7d5df453c5007abe3b1ce",
+      "sha256": "c5521c957f85a4c0cab82f495cba0f2c5e97e58e1e7105afdd2dc1a9d4b255cf"
     },
     {
       "number": 5,
       "name": "05.png",
-      "title": "여러 구간 한 번에 추출",
-      "source_filename": "stage14_extraction_three.png",
-      "source_sha256": "539f2d4a9844fc1bd87eeb371d18fdc222b14bb940a87ed56fbbc99bec72dea4",
-      "sha256": "2ecd35c588329e8cf4b2d39ddd761fc1c027ed680b89746d879a17dc70c78d24",
-      "git_blob_sha": "5f30090a4c8a8856d891ec0a0260534d67b61dfb"
+      "title": "원하는 비율로 크롭",
+      "caption": "세로·정사각형·가로 비율 선택",
+      "alt": "해변 영상의 정사각형 크롭 영역과 실제 남는 화면 비율",
+      "source_filename": "05.png",
+      "source_sha256": "89ecde3d2f65bff6fc24ba6bc62f6e1a362fdd6b8ed9d3eb2ece820ac4b271d7",
+      "sha256": "d9e912219adc31bb466a68a75b952cd5d98240079923d7a0f9d29df642b4fcf4"
     },
     {
       "number": 6,
       "name": "06.png",
-      "title": "원하는 비율로 크롭",
-      "source_filename": "stage16_crop_square.png",
-      "source_sha256": "109629f9f4c6e7e7a51f689f4d8b213faf871bf5e30c82893936cbe1c193e72a",
-      "sha256": "1d7998620c65403356df01a67706aa9b40a181e943a91ac49324ae8a2c9ada24",
-      "git_blob_sha": "2bce974abbd03b6a0cc501d61a0aeb309a6ca9a8"
+      "title": "음량과 페이드 조절",
+      "caption": "파형을 보며 소리의 시작과 끝 조절",
+      "alt": "예상 파형과 음량 75%, 페이드 인 1초, 아웃 1.5초 설정",
+      "source_filename": "06.png",
+      "source_sha256": "982f7ad0cf4e50bb6eea957bdaadf0eb541fdd7a3ec9366e6ff278f638dcaf21",
+      "sha256": "df50b26ad48dee3d5b7fc16cf03e2e34d8b63b789af5bd8bc12ffbd1b6c5908a"
     },
     {
       "number": 7,
       "name": "07.png",
-      "title": "오디오 음량과 페이드",
-      "source_filename": "stage17_audio_fades.png",
-      "source_sha256": "7365a28e4aceae8eb4cd5b5aa7e08ceca2ee22578bddb820035247fbbcac3b8f",
-      "sha256": "fcc3c687ae70e58ccf1ee8820374140542f0d05aaa3b1b0d49d492d63b250855",
-      "git_blob_sha": "ad391bb48a505bc1bca64a45e89585483620fc69"
+      "title": "원하는 시간에 자막 넣기",
+      "caption": "문구와 위치, 표시할 구간을 직접 설정",
+      "alt": "해변 영상에 동해안 여름 산책 문구를 넣고 표시 시간을 0.5초부터 2.5초로 정하는 화면",
+      "source_filename": "07.png",
+      "source_sha256": "97ebaff7d5f016afe18dff25d80249f12b64ee3826da25a8faaa35719d6de6ee",
+      "sha256": "9e1a7d667dbdc2047c57ab5e6ac3a17b8379160d5c0f2cea32451a68274ce0b8"
     },
     {
       "number": 8,
       "name": "08.png",
-      "title": "텍스트 오버레이 편집",
-      "source_filename": "stage18_text_styled.png",
-      "source_sha256": "c63a32f0341e770cabbcbb5b12ff8603813355cddfbfb033f82da8b806635e81",
-      "sha256": "dbe078783baa36714a6f9984cf3d9367009ce713c4ff7516a85333adc23b4450",
-      "git_blob_sha": "05c56dcf2a9d60edfcbd06ae7c4197e746277f46"
+      "title": "하던 편집 이어가기",
+      "caption": "최근 프로젝트를 열어 다시 편집",
+      "alt": "빠른 자르기 시작 버튼과 최근 프로젝트 두 편이 보이는 퀵컷 홈",
+      "source_filename": "08.png",
+      "source_sha256": "e40cddbd333cac6c6ad0781a2b3a631a79f5437b8d8d68f899fa136d475aad37",
+      "sha256": "5b13b2ce42f1ea912ddb3dcf03b8232e57b43041cb5e3af25222fdbd66df6f84"
     }
-  ],
-  "app_source_commit": "2ff9539c7432e862718dcbef57a578e177825cb3",
-  "layout_art": "ImageGen coastal background; actual QuickCut screens."
+  ]
 }

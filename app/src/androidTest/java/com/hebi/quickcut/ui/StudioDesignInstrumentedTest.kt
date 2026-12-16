@@ -1,5 +1,6 @@
 package com.hebi.quickcut.ui
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,8 @@ import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -20,9 +23,13 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.settings.QuickCutThemeMode
 import com.hebi.quickcut.settings.QuickTrimSettings
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -35,11 +42,18 @@ class StudioDesignInstrumentedTest {
 
     @Test fun smallPhoneHomeAndTabsStayAccessible() {
         val events = mutableListOf<String>()
-        showHome(320, 640, 1f, canRestore = true, events = events)
+        val delayed = CompletableDeferred<String?>()
+        val lookups = AtomicInteger()
+        showHome(320, 640, 1f, canRestore = true, events = events) {
+            if (lookups.incrementAndGet() == 1) delayed.await() else "0.4.23"
+        }
+        composeRule.waitUntil(10_000L) { lookups.get() == 1 }
         composeRule.onNodeWithText("빠른 자르기 시작").assertIsDisplayed()
         composeRule.onNodeWithText("이전 편집 이어서 진행").assertIsDisplayed()
         composeRule.onNodeWithText("전체 보기 >").assertIsDisplayed()
         composeRule.onNodeWithText("도구").performClick()
+        delayed.complete("0.4.23")
+        composeRule.onNodeWithText("나중에").assertDoesNotExist()
         composeRule.onNodeWithText("편집 도구").assertIsDisplayed()
         listOf("빠른 자르기", "상세 편집", "일괄 편집", "여러 구간 추출").forEach { label ->
             composeRule.onNode(hasText(label) and hasClickAction())
@@ -57,6 +71,15 @@ class StudioDesignInstrumentedTest {
                 events,
             )
         }
+        composeRule.onNodeWithText("홈").performClick()
+        composeRule.onNodeWithText("새 버전이 있습니다").assertIsDisplayed()
+        composeRule.onNodeWithText("0.4.23", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Google Play에서 확인").assertIsEnabled()
+        captureIfRequested("update-notice.png")
+        composeRule.onNodeWithText("나중에").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("새 버전이 있습니다").assertDoesNotExist()
+        composeRule.onNodeWithText("빠른 자르기 시작").assertIsEnabled()
+        composeRule.runOnIdle { assertEquals(2, lookups.get()) }
     }
 
     @Test fun largeFontOnSmallPhoneCanReachSettings() {
@@ -65,10 +88,19 @@ class StudioDesignInstrumentedTest {
         composeRule.onNodeWithText("마지막 사용 설정").assertExists()
         composeRule.onNodeWithText("설정 변경")
             .performScrollTo().assertIsDisplayed().assertIsEnabled()
-        composeRule.onNodeWithText("새 버전 자동 확인")
-            .performScrollTo().assertIsDisplayed().assertIsEnabled()
-        composeRule.onNodeWithText("Google Play에서 업데이트 확인")
-            .performScrollTo().assertIsDisplayed().assertIsEnabled()
+        val auto = composeRule.onNodeWithText("새 버전 자동 확인")
+        auto.performScrollTo().assertIsDisplayed().assertIsEnabled().assertIsOn().performClick()
+        try {
+            auto.assertIsOff()
+            composeRule.onNodeWithText("홈").performClick()
+            composeRule.onNodeWithText("설정").performClick()
+            auto.performScrollTo().assertIsOff()
+            captureIfRequested("update-settings-large.png")
+            composeRule.onNodeWithText("Google Play에서 업데이트 확인")
+                .performScrollTo().assertIsDisplayed().assertIsEnabled()
+        } finally {
+            auto.performScrollTo().performClick().assertIsOn()
+        }
     }
 
     @Test fun expandedFoldCanOpenEveryEditorMode() {
@@ -84,9 +116,24 @@ class StudioDesignInstrumentedTest {
         }
     }
 
+    private fun captureIfRequested(name: String) {
+        val arguments = InstrumentationRegistry.getArguments()
+        if (arguments.getString("captureUpdateNotice") != "true") return
+        val output = File(checkNotNull(arguments.getString("additionalTestOutputDir")))
+        check(output.isDirectory || output.mkdirs())
+        composeRule.waitForIdle()
+        val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        try {
+            File(output, name).outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     private fun showHome(
         width: Int, height: Int, fontScale: Float, canRestore: Boolean,
         events: MutableList<String> = mutableListOf(),
+        checkForUpdate: (suspend () -> String?)? = null,
     ) {
         composeRule.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, height.dp))) {
@@ -105,6 +152,7 @@ class StudioDesignInstrumentedTest {
                                 dateMode = SaveDateMode.ORIGINAL,
                                 onPreferences = { events += "preferences" },
                                 onLicenses = { events += "licenses" },
+                                checkForUpdate = checkForUpdate,
                             )
                         }
                     }

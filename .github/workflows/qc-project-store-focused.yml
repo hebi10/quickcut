@@ -116,6 +116,7 @@ jobs:
           disable-animations: true
           script: >-
             gradle --no-daemon :app:connectedDebugAndroidTest
+            -Pandroid.testInstrumentationRunnerArguments.captureUpdateNotice=true
             -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.editor.ProjectStoreInstrumentedTest,com.hebi.quickcut.ui.Stage13ReferenceScreensInstrumentedTest,com.hebi.quickcut.editor.SingleExportRecoveryInstrumentedTest,com.hebi.quickcut.media.PendingCleanupInstrumentedTest,com.hebi.quickcut.ui.StudioDesignInstrumentedTest,com.hebi.quickcut.ui.PrivacyPolicyInstrumentedTest
       - name: Preserve scoped instrumentation XML
         if: always()
@@ -124,3 +125,9 @@ jobs:
           name: quickcut-project-store-focused-api35
           path: app/build/outputs/androidTest-results/connected/**/*.xml
           if-no-files-found: warn
+      - name: Preserve update notice and large text settings screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: quickcut-update-notice-api35
+          path: app/build/outputs/connected_android_test_additional_output/**/update-*.png
+          if-no-files-found: error

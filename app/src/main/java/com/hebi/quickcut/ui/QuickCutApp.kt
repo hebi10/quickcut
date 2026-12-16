@@ -92,6 +92,7 @@ import com.hebi.quickcut.media.MediaOperationDiagnostics
 import com.hebi.quickcut.settings.QuickCutSettings
 import com.hebi.quickcut.settings.QuickCutThemeMode
 import com.hebi.quickcut.settings.QuickTrimSettings
+import com.hebi.quickcut.update.availableProductionUpdate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -279,6 +280,9 @@ fun QuickCutApp(
         else -> model.page.name
     }
     var previousGuideRoute by remember { mutableStateOf(guideRoute) }
+    val recoveryVisible = model.isRecoveringExport || model.exportRecoveryNotice?.let {
+        model.hasUnresolvedExport || it != dismissedRecoveryNotice
+    } == true
     LaunchedEffect(guideRoute) {
         if (previousGuideRoute != guideRoute) {
             activeGuide = null
@@ -445,6 +449,18 @@ fun QuickCutApp(
             )
         } else when (model.page) {
             QuickCutPage.PICKER -> StartScreen(
+                checkForUpdate = if (
+                    !ExportWorkMonitor.isRunning && !recoveryVisible && !model.hasUnresolvedExport &&
+                    model.restoreRecoveryNotice == null && !confirmUnreadableSessionReset &&
+                    !batchModel.isRunning && !batchModel.isRecovering && !batchModel.isImporting &&
+                    !batchModel.hasUnresolvedRecovery && !extractionModel.busy && !extractionModel.blocked &&
+                    activeGuide == null && model.pendingDraftReplacement == null &&
+                    model.errorMessage == null && !model.showExitConfirmation && !showProjectSave &&
+                    !showLicenses && !showLastSettings && !showSaveOptions && pendingOriginalAction == null &&
+                    !inspectingExport && exportReview == null
+                ) {
+                    { availableProductionUpdate(context.applicationContext, settings) }
+                } else null,
                 onQuick = { quickPicker.launch(arrayOf("video/*")) },
                 onSelect = { picker.launch(arrayOf("video/*")) },
                 onBatch = {
@@ -563,9 +579,7 @@ fun QuickCutApp(
     if (showLicenses) OpenSourceLicensesDialog(onDismiss = { showLicenses = false })
 
     // Live export rollback already owns the screen until its cleanup completes.
-    if (!ExportWorkMonitor.isRunning && (model.isRecoveringExport || model.exportRecoveryNotice?.let {
-            model.hasUnresolvedExport || it != dismissedRecoveryNotice
-        } == true)) {
+    if (!ExportWorkMonitor.isRunning && recoveryVisible) {
         var confirmSetAside by remember(model.canSetAsideFirstWrite) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = {
@@ -808,6 +822,7 @@ fun QuickCutApp(
 
 @Composable
 private fun StartScreen(
+    checkForUpdate: (suspend () -> String?)?,
     onQuick: () -> Unit,
     onSelect: () -> Unit,
     onBatch: () -> Unit,
@@ -827,6 +842,7 @@ private fun StartScreen(
     onHelp: (String) -> Unit = {},
 ) {
     StudioStartScreen(
+        checkForUpdate = checkForUpdate,
         onQuick = onQuick, onSelect = onSelect, onBatch = onBatch,
         onExtraction = onExtraction,
         canRestore = canRestore, onRestore = onRestore,

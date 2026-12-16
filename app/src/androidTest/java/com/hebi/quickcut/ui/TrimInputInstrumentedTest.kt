@@ -347,11 +347,16 @@ class TrimInputInstrumentedTest {
         }
         composeRule.onNodeWithText("도구").performClick()
         composeRule.onNodeWithText("빠른 자르기").performClick()
+        if (restore) {
+            composeRule.onNodeWithText("이전 편집을 교체할까요?").assertIsDisplayed()
+            composeRule.onNodeWithText("교체하고 열기").assertIsEnabled().performClick()
+        } else {
+            composeRule.onNodeWithText("교체하고 열기").assertDoesNotExist()
+        }
         composeRule.waitUntil(25_000L) { model.errorMessage != null }
         composeRule.onNodeWithText("확인", substring = false).performClick()
         if (restore) {
-            // The failed import may schedule a session write, so restore the saved input explicitly.
-            store.save(snapshot)
+            assertEquals("A failed replacement must preserve the draft", snapshot, store.load())
             composeRule.runOnUiThread { model.restoreSavedSession(context) }
         } else {
             nextUri = Uri.fromFile(source)

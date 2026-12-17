@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 def verify_reports(root):
     expected = {
+        "Stage18TextEditorScreensInstrumentedTest": ("largeFontTabletRendersPinnedApplyAndMultipleLayers",),
         "CutIntegrationTest": ("contentUriPreservesSourceAndCopiesSafeTail", "pqPrefix",
                                "hlgPrefix", "rotatedVideoRetainsNativePath"),
         "NativeSmartCutInstrumentedTest": ("main10SdrUsesPartialProcessingAndPreservesColor",

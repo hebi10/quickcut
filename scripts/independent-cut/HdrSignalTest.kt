@@ -40,6 +40,19 @@ class HdrSignalTest {
         assertThrows(IllegalArgumentException::class.java) { signal.checkSource(listOf(cll)) }
     }
 
+    @Test fun hlgAlternativeTransferMustAgreeWithVuiAndSurviveTheSplice() {
+        val hlgEdge = listOf(vps, hlg, pps, idr)
+        val alternative = bytes("4e0193011280")
+        val signal = HdrSignal.from(hlg, listOf(alternative, idr))
+        val restored = signal.restore(hlgEdge)
+        assertArrayEquals(alternative, restored[3])
+        signal.checkSource(restored)
+        for (bad in listOf(bytes("4e0193011080"), bytes("4e019302121280"), bytes("500193011280"))) {
+            assertThrows(IllegalArgumentException::class.java) { HdrSignal.from(hlg, listOf(bad, idr)) }
+            assertThrows(IllegalArgumentException::class.java) { signal.restore(hlgEdge + bad) }
+        }
+    }
+
     @Test fun refusesTruncationProfileRangeColorAndNonIdrSplices() {
         val signal = HdrSignal.from(pq, source)
         fun changed(offset: Int, value: Int) = pq.clone().apply { this[offset] = value.toByte() }

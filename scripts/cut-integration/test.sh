@@ -4,6 +4,9 @@ media=com.hebi.quickcut.media
 suite="$media.NativeSmartCutInstrumentedTest"
 classes="$media.CutIntegrationTest,$suite#main10SdrUsesPartialProcessingAndPreservesColor"
 classes+=",$suite#hdr10UsesPartialProcessingAndPreservesColor,$suite#hlgUsesPartialProcessingAndPreservesColor"
+classes+=",$suite#mutedNativePartialExportKeepsTheCopiedMiddleAndRemovesTheAudioTrack"
+classes+=",$suite#threeSecondStartAndTrimmedTailKeepTheirFramesWhileTheMiddleIsCopied"
+classes+=",$suite#reorderedBFramesKeepTheirCopiedMiddleAndDecodeAcrossBothJoins"
 gradle --no-daemon :app:connectedDebugAndroidTest \
     "-Pandroid.testInstrumentationRunnerArguments.class=$classes"
 adb pull /data/local/tmp/quickcut-main10 cut-main10

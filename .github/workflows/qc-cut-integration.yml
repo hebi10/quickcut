@@ -108,6 +108,16 @@ jobs:
         run: |
           python3 scripts/verify-android-main10.py cut-main10
           python3 scripts/cut-integration/verify.py
+      - name: Measure rejected synthetic AVC frames
+        if: failure()
+        run: |
+          set -euo pipefail
+          rejected=$(find app/build/outputs -name rejected.mp4 -print -quit)
+          if [[ -n "$rejected" ]]; then
+            ffmpeg -v error -xerror -i app/src/androidTest/assets/quickcut_keyframes.mp4 -i "$rejected" \
+              -filter_complex '[0:v]trim=start_frame=21:end_frame=111,settb=1/30,setpts=N[a];[1:v]settb=1/30,setpts=N[b];[a][b]ssim=stats_file=-' \
+              -an -f null - | sed -n '1,3p;38,41p;90p'
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

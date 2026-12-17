@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -79,6 +80,10 @@ class StudioDesignInstrumentedTest {
             )
         }
         composeRule.onNodeWithText("홈").performClick()
+        composeRule.waitUntil(10_000L) { lookups.get() >= 2 }
+        composeRule.waitUntil(10_000L) {
+            composeRule.onAllNodesWithText("새 버전이 있습니다").fetchSemanticsNodes().size == 1
+        }
         composeRule.onNodeWithText("새 버전이 있습니다").assertIsDisplayed()
         composeRule.onNodeWithText("업데이트").assertIsDisplayed().assertIsEnabled()
         captureIfRequested("update-notice.png")

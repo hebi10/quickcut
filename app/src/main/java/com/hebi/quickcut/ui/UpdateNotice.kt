@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -157,13 +158,16 @@ internal fun HomeUpdateNotice(check: suspend () -> PlayUpdateResult) {
             if (!focused || session.checked) return@collectLatest
             val found = latestCheck()
             if (window.isWindowFocused && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                session.checked = true
-                visible = found == PlayUpdateResult.AVAILABLE
+                if (found == PlayUpdateResult.AVAILABLE) visible = true
+                else session.checked = true
             }
         }
     }
     if (showOpenError) PlayOpenError { showOpenError = false }
     if (!visible) return
+    // A tab click can invalidate Home before its pending lookup is cancelled.
+    // Count an available update only when the dialog actually enters composition.
+    SideEffect { session.checked = true }
     AlertDialog(
         onDismissRequest = { visible = false },
         title = { Text("새 버전이 있습니다", style = MaterialTheme.typography.headlineSmall) },

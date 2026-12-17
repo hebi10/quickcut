@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+assets="${1:?provide fixture directory}"
+encode() {
+  local name=$1 size=$2
+  shift 2
+  ffmpeg -hide_banner -loglevel error -nostdin \
+    -f lavfi -i "testsrc2=size=$size:rate=30" \
+    -f lavfi -i 'aevalsrc=0.1*sin(2*PI*(440+220*floor(t/2))*t):s=44100' \
+    -t 10 "$@" -c:a aac -b:a 96k -shortest "$assets/$name.mp4"
+}
+avc=(-c:v libx264 -preset medium -pix_fmt yuv420p -g 60 -keyint_min 60 -sc_threshold 0 -flags +cgop)
+encode single 640x360 "${avc[@]}" -bf 0
+cp "$assets/single.mp4" "$assets/aligned.mp4"
+cp "$assets/single.mp4" "$assets/mute.mp4"
+encode multi 640x360 "${avc[@]}" -bf 2
+encode fullhd 1920x1080 "${avc[@]}" -bf 2
+opts='pools=1:frame-threads=1:keyint=60:min-keyint=60:scenecut=0:open-gop=0:bframes=2:log-level=error'
+encode hevc 640x360 -c:v libx265 -preset fast -pix_fmt yuv420p -tag:v hvc1 -x265-params "$opts"
+# PQ metadata and 10-bit samples exercise format preservation, not perceptual HDR fidelity.
+encode hdr 640x360 -c:v libx265 -preset fast -pix_fmt yuv420p10le -tag:v hvc1 \
+  -color_range tv -color_primaries bt2020 -colorspace bt2020nc -color_trc smpte2084 \
+  -x265-params "$opts:repeat-headers=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400"

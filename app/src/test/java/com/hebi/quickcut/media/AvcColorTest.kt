@@ -14,6 +14,20 @@ class AvcColorTest {
     private val limitedEdge = bytes("67 42 c0 29 8d 68 0a 02 ff 96 42 04 04 04 0f 08 84 6a")
     private val untaggedEdge = bytes("67 42 c0 29 8d 68 0a 02 ff 96 01 e1 10 8d 40")
 
+    @Test fun spliceUsesOneLevelWithoutChangingCopiedSourceHeaders() {
+        // Source and relocated edge from the rejected API 35 cut at 700 ms.
+        val source = bytes("67 42 c0 0d da 05 07 ec 04 40 00 00 03 00 40 00 00 0f 03 c5 0a a8")
+        val edge = bytes("67 42 c0 29 43 5a 05 07 e8 07 84 42 35")
+        val adjusted = AvcColor.spliceHeaders(listOf(source, edge))
+        assertEquals(13, source[3].toInt())
+        assertArrayEquals(source.clone().also { it[3] = 41 }, adjusted[0])
+        assertArrayEquals(edge, adjusted[1])
+        assertArrayEquals(source, AvcColor.spliceHeaders(listOf(source)).single())
+        assertThrows(IllegalArgumentException::class.java) {
+            AvcColor.spliceHeaders(listOf(untaggedSource, edge))
+        }
+    }
+
     @Test fun removesAddedLimitedSignalAndPreservesFollowingRestrictionBits() {
         assertArrayEquals(untaggedEdge, AvcColor.matchSource(untaggedSource, limitedEdge))
         assertArrayEquals(untaggedEdge, AvcColor.matchSource(untaggedSource, untaggedEdge))

@@ -326,7 +326,8 @@ internal object IndependentCut {
                 }
                 val sound = audio?.await()
                 ensureActive()
-                output.finish(info.width, info.height, sets.sps, sets.pps, sound, info.header)
+                val sps = if (info.hevc) sets.sps else AvcColor.spliceHeaders(sets.sps)
+                output.finish(info.width, info.height, sps, sets.pps, sound, info.header)
                 Result(copied, output.size - copied, sound?.copied == true)
             }
         } finally {

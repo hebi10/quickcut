@@ -2,6 +2,25 @@ package com.hebi.quickcut.media
 
 /** H.264 7.3.2.1.1 and Annex E. Only used on SPS NALs, never on the slice payload. */
 internal object AvcColor {
+    // Android libavc can reset on a level change within avcC and then
+    // skip to the first IDR for the surviving parameter set. Declare the
+    // higher requirement for both sets, never lower the encoder's level.
+    fun spliceHeaders(headers: List<ByteArray>): List<ByteArray> {
+        if (headers.size == 1) return headers
+        require(headers.size == 2)
+        val source = headers.first()
+        require(headers.all { it[1] == source[1] && it[2] == source[2] })
+        val configs = headers.map { header ->
+            require(header[3].toInt() in 10..52)
+            val parser = Sps(header)
+            parser.signal()
+            parser.configuration
+        }
+        require(configs[0] == configs[1]) { "Incompatible AVC decoder buffers" }
+        val level = headers.maxOf { it[3] }
+        return headers.map { it.clone().apply { this[3] = level } }
+    }
+
     // A missing video_signal_type_present_flag implies limited range. The API 35
     // encoder can replace that omission with an explicit television range tag.
     // Pixels are passed as YUV without conversion. Never mask a range conversion.
@@ -29,6 +48,8 @@ internal object AvcColor {
     private class Sps(private val nal: ByteArray) {
         private val bits: String
         private var position = 0
+        lateinit var configuration: List<Int>
+            private set
 
         init {
             require(nal.size in 5..4096 && (nal[0].toInt() and 0x9f) == 7)
@@ -103,11 +124,14 @@ internal object AvcColor {
                 2 -> Unit
                 else -> throw IllegalArgumentException("Invalid picture order type")
             }
-            ue(); flag() // reference frames and gaps
-            ue(); ue() // coded dimensions
-            if (!flag()) flag() // adaptive fields
+            val references = ue()
+            flag() // gaps
+            val width = ue()
+            val height = ue()
+            require(flag()) { "Interlaced AVC boundary" }
             flag() // direct_8x8_inference_flag
-            if (flag()) repeat(4) { ue() } // crop
+            val crop = if (flag()) List(4) { ue() } else List(4) { 0 }
+            configuration = listOf(references, width, height) + crop
             if (!flag()) return Signal() // no VUI
             if (flag() && read(8) == 255) { read(16); read(16) }
             if (flag()) flag() // overscan

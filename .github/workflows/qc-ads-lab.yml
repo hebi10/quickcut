@@ -1,0 +1,77 @@
+name: QuickCut demo banner on the platform editor
+on:
+  pull_request:
+    paths:
+      - "scripts/ads-lab/**"
+      - ".github/workflows/qc-ads-lab.yml"
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.4.1"
+      - name: SDK
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+      - name: Pin the native-free lab project from PR 169
+        uses: actions/checkout@v4
+        with:
+          ref: 3456d0b5c69c9e0cb5a8909b91f013ef99d9212d
+          path: editor-base
+          persist-credentials: false
+      - name: Prepare isolated preview
+        run: |
+          if ! command -v ffmpeg; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          (cd editor-base && bash scripts/independent-app/prepare.sh)
+          python3 scripts/ads-lab/connect.py connect
+      - name: Compile and inspect the debug preview
+        run: |
+          gradle --no-daemon -p "$RUNNER_TEMP/independent" :app:assembleDebug :app:assembleDebugAndroidTest
+          python3 scripts/ads-lab/connect.py verify
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check test-ad defaults, navigation, large fonts and foldable width
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 4096M
+          ram-size: 3072M
+          heap-size: 256M
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -no-metrics -partition-size 4096
+          disable-animations: true
+          script: >-
+            gradle --no-daemon -p "$RUNNER_TEMP/independent" :app:connectedDebugAndroidTest
+            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.ui.HomeAdsLabTest,com.hebi.quickcut.ui.StudioDesignInstrumentedTest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ads-host-ui-only
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/independent/app/build/outputs/androidTest-results/connected/**/*.xml
+            ${{ runner.temp }}/independent/app/build/outputs/connected_android_test_additional_output/**/*.png

@@ -28,22 +28,22 @@ internal object AvcBoundary {
         return maxOf(floor, estimate).coerceIn(512_000L, ceiling).toInt()
     }
 
-    private fun sourceRate(input: MediaFormat, path: String): Int {
+    private fun sourceRate(input: MediaFormat, inputFile: CutInput): Int {
         val declared = input.getInteger(MediaFormat.KEY_BIT_RATE, 0)
         if (declared > 0) return declared
         val durationUs = input.getLong(MediaFormat.KEY_DURATION, 0L)
         if (durationUs <= 0L) return 0
         // A conservative upper estimate when only the whole file size is known.
-        return (java.io.File(path).length() * 8_000_000.0 / durationUs).toInt()
+        return (inputFile.size * 8_000_000.0 / durationUs).toInt()
     }
 
     /** Presentation-ordered Annex B access units starting with parameter sets and an IDR (or HEVC CRA). */
-    fun encode(path: String, startUs: Long, endUs: Long, hevc: Boolean = false): List<Frame> {
+    fun encode(inputFile: CutInput, startUs: Long, endUs: Long, hevc: Boolean = false): List<Frame> {
         require(startUs >= 0 && endUs > startUs && endUs - startUs <= 5_000_000L)
         val mime = if (hevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
         val source = MediaExtractor()
         try {
-            source.setDataSource(path)
+            inputFile.open(source)
             val track = (0 until source.trackCount).first { source.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == mime }
             source.selectTrack(track)
             source.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
@@ -69,7 +69,7 @@ internal object AvcBoundary {
             input.setInteger(MediaFormat.KEY_COLOR_FORMAT, YUV)
             val output = MediaFormat.createVideoFormat(mime, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, YUV)
-                setInteger(MediaFormat.KEY_BIT_RATE, edgeRate(width, height, hevc, sourceRate(input, path)))
+                setInteger(MediaFormat.KEY_BIT_RATE, edgeRate(width, height, hevc, sourceRate(input, inputFile)))
                 setInteger(MediaFormat.KEY_FRAME_RATE, 30)
                 // The AVC splice writer rewrites slice IDs and requires CAVLC.
                 setInteger(MediaFormat.KEY_PROFILE, if (hevc) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain

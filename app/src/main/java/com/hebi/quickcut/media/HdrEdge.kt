@@ -72,13 +72,13 @@ internal object HdrEdge {
         }
     }
 
-    fun encode(path: String, startUs: Long, endUs: Long): List<AvcBoundary.Frame> {
+    fun encode(inputFile: CutInput, startUs: Long, endUs: Long): List<AvcBoundary.Frame> {
         val start = frameNumber(startUs)
         val end = frameNumber(endUs)
         expect(end - start in 1L..150L, "HDR edge exceeds one short GOP")
         val source = MediaExtractor()
         try {
-            source.setDataSource(path)
+            inputFile.open(source)
             val track = (0 until source.trackCount).first {
                 source.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == MIME
             }

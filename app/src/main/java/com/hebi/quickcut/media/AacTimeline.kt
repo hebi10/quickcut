@@ -25,11 +25,11 @@ internal object AacTimeline {
     private const val MAX_PACKETS = 65_536
     private const val MAX_BYTES = 24 * 1024 * 1024
 
-    fun prepare(path: String, ranges: List<LongRange>): Track {
+    fun prepare(inputFile: CutInput, ranges: List<LongRange>): Track {
         require(ranges.isNotEmpty() && ranges.size <= 16)
         val input = MediaExtractor()
         try {
-            input.setDataSource(path)
+            inputFile.open(input)
             val track = (0 until input.trackCount).single {
                 input.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == MIME
             }

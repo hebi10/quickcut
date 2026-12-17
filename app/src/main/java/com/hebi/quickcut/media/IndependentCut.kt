@@ -123,10 +123,10 @@ internal object IndependentCut {
         return units(buffer.array().copyOf(size))
     }
 
-    private suspend fun index(source: File): Index {
+    private suspend fun index(source: CutInput): Index {
         val extractor = MediaExtractor()
         try {
-            extractor.setDataSource(source.path)
+            source.open(extractor)
             require(extractor.trackCount in 1..2)
             val track = (0 until extractor.trackCount).single {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
@@ -231,7 +231,7 @@ internal object IndependentCut {
     data class Result(val copied: Int, val encoded: Int, val audioCopied: Boolean)
 
     suspend fun export(
-        source: File, ranges: List<LongRange>, mute: Boolean, destination: File, copyVideoOnly: Boolean,
+        source: CutInput, ranges: List<LongRange>, mute: Boolean, destination: File, copyVideoOnly: Boolean,
     ): Result = coroutineScope {
         require(!destination.exists() && ranges.size == 1)
         val info = index(source)
@@ -260,7 +260,7 @@ internal object IndependentCut {
                 ensureActive()
                 prepared[part] = hdrGuard {
                     if (android.os.Build.VERSION.SDK_INT < 33) throw UnsupportedOperationException("P010")
-                    val frames = HdrEdge.encode(source.path, part.left * 1_000_000L / 30, part.right * 1_000_000L / 30)
+                    val frames = HdrEdge.encode(source, part.left * 1_000_000L / 30, part.right * 1_000_000L / 30)
                     require(frames.size == part.right - part.left)
                     frames.mapIndexed { i, frame ->
                         bytes += frame.data.size
@@ -275,10 +275,10 @@ internal object IndependentCut {
                 }
             }
         }
-        val audio = if (mute) null else async(Dispatchers.IO) { AacTimeline.prepare(source.path, ranges) }
+        val audio = if (mute) null else async(Dispatchers.IO) { AacTimeline.prepare(source, ranges) }
         val reader = MediaExtractor()
         try {
-            reader.setDataSource(source.path)
+            source.open(reader)
             reader.selectTrack(info.track)
             CutMp4.Sink.open(destination, info.hevc).use { output ->
                 val sets = Parameters(info)
@@ -313,7 +313,7 @@ internal object IndependentCut {
                                 hdrGuard { sets.emit(output, offset + left + i, nals, true) }
                             }
                         } else {
-                            val edge = AvcBoundary.encode(source.path, left * 1_000_000L / 30,
+                            val edge = AvcBoundary.encode(source, left * 1_000_000L / 30,
                                 right * 1_000_000L / 30, info.hevc)
                             require(edge.size == right - left) { "Missing frames at $left: ${edge.size}" }
                             for ((i, frame) in edge.withIndex()) {

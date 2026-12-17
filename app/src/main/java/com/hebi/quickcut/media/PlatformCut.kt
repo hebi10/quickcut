@@ -13,6 +13,24 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+/** Give the extractor the provider's descriptor directly. A content grant may
+ * allow reading that handle without granting permission to reopen a file path.
+ * Open independent handles for concurrent video and audio seeks. */
+internal class CutInput(private val context: Context, private val uri: Uri) {
+    var size: Long = -1
+        private set
+
+    @Synchronized
+    fun open(reader: MediaExtractor) {
+        checkNotNull(context.contentResolver.openAssetFileDescriptor(uri, "r")).use { asset ->
+            val length = asset.length
+            require(length > 0 && (size == -1L || size == length))
+            reader.setDataSource(asset.fileDescriptor, asset.startOffset, length)
+            size = length
+        }
+    }
+}
+
 /** Single, frame-aligned cuts only. The caller retains the native path on refusal. */
 internal object PlatformCut {
     suspend fun tryExport(
@@ -26,24 +44,13 @@ internal object PlatformCut {
         val uri = Uri.parse(clip.uri)
         val staging = File(destination.parentFile, "quickcut_edge_${UUID.randomUUID()}.mp4")
         val ranges = listOf(clip.startUs until clip.endUs)
-        suspend fun write(file: File): IndependentCut.Result {
-            currentCoroutineContext().ensureActive()
-            return IndependentCut.export(file, ranges, clip.muted || !clip.hasAudio, staging, copyOnly)
-        }
+        if (uri.scheme != "content" && uri.scheme != "file") return null
         check(!destination.exists() && !staging.exists())
         onProgress(null)
         return try {
-            val counts = when (uri.scheme) {
-                "file" -> write(File(checkNotNull(uri.path)))
-                "content" -> context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { asset ->
-                    val descriptor = asset.parcelFileDescriptor
-                    val length = descriptor.statSize
-                    if (asset.startOffset != 0L || length <= 0L ||
-                        (asset.declaredLength >= 0L && asset.declaredLength != length)) return null
-                    write(File("/proc/self/fd/${descriptor.fd}"))
-                } ?: return null
-                else -> return null
-            }
+            currentCoroutineContext().ensureActive()
+            val counts = IndependentCut.export(CutInput(context, uri), ranges,
+                clip.muted || !clip.hasAudio, staging, copyOnly)
             currentCoroutineContext().ensureActive()
             check(!copyOnly || counts.encoded == 0)
             if (destination.exists() || !staging.renameTo(destination)) return null

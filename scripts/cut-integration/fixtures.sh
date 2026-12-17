@@ -2,6 +2,15 @@
 set -euo pipefail
 [[ "$GITHUB_ACTIONS" == true ]]
 mkdir -p app/src/androidTest/assets
+# Use the same blue preview clip as the full text editor instrumentation.
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i color=c=blue:s=320x240:r=30 \
+  -f lavfi -i sine=frequency=440:sample_rate=44100 \
+  -t 3 -c:v libx264 -preset ultrafast -pix_fmt yuv420p \
+  -c:a aac -b:a 64k -shortest \
+  -metadata creation_time=2021-01-01T00:00:00Z \
+  app/src/androidTest/assets/quickcut_fixture.mp4
+
 # Match the AVC and Main10 sources used by android-emulator-check.sh.
 # Deterministic 2-second sync boundaries: reproduce a 4-second head trim.
 ffmpeg -hide_banner -loglevel error -y \

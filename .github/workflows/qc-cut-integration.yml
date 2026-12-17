@@ -6,6 +6,7 @@ on:
       - ".github/workflows/qc-cut-integration.yml"
       - "scripts/cut-integration/**"
       - "app/src/main/java/com/hebi/quickcut/media/**"
+      - "app/src/androidTest/java/com/hebi/quickcut/ui/Stage18TextEditorScreensInstrumentedTest.kt"
 
 permissions:
   contents: read

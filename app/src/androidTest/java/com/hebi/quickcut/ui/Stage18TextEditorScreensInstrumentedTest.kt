@@ -201,10 +201,25 @@ class Stage18TextEditorScreensInstrumentedTest {
         // Switching sections clears text focus. Wait for the resulting inset change,
         // then scroll to the actual input, since the stacked fields can exceed the viewport.
         hideImeAndWait()
-        compose.onNodeWithTag("text-end-seconds").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("ui05a-text-timing-fields").assertIsDisplayed()
+        val timingFields = compose.onNodeWithTag("ui05a-text-timing-fields")
+        val endSeconds = compose.onNodeWithTag("text-end-seconds")
+        timingFields.performScrollTo()
+        // At 1.6x the second field sits below the first. A late inset/layout
+        // change can move it out of view after the initial parent scroll.
+        compose.waitUntil(10_000L) {
+            endSeconds.performScrollTo()
+            try {
+                endSeconds.assertIsDisplayed()
+                timingFields.assertIsDisplayed()
+                true
+            } catch (_: AssertionError) {
+                false
+            }
+        }
+        endSeconds.assertIsDisplayed()
+        timingFields.assertIsDisplayed()
         compose.onNodeWithTag("text-apply").assertIsDisplayed()
-        compose.onNodeWithTag("text-end-seconds").performTextReplacement("1.5")
+        endSeconds.performTextReplacement("1.5")
         compose.onNodeWithTag("text-apply").assertIsNotEnabled()
         compose.onNodeWithTag("text-layer-1").assertIsNotEnabled()
         compose.onNodeWithTag("text-layer-add").assertIsNotEnabled()

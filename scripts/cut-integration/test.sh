@@ -7,6 +7,7 @@ classes+=",$suite#hdr10UsesPartialProcessingAndPreservesColor,$suite#hlgUsesPart
 classes+=",$suite#mutedNativePartialExportKeepsTheCopiedMiddleAndRemovesTheAudioTrack"
 classes+=",$suite#threeSecondStartAndTrimmedTailKeepTheirFramesWhileTheMiddleIsCopied"
 classes+=",$suite#reorderedBFramesKeepTheirCopiedMiddleAndDecodeAcrossBothJoins"
+classes+=",com.hebi.quickcut.ui.Stage18TextEditorScreensInstrumentedTest#largeFontTabletRendersPinnedApplyAndMultipleLayers"
 gradle --no-daemon :app:connectedDebugAndroidTest \
     "-Pandroid.testInstrumentationRunnerArguments.class=$classes"
 adb pull /data/local/tmp/quickcut-main10 cut-main10

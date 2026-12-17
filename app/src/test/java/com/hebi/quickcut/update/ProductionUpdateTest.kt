@@ -59,6 +59,12 @@ class ProductionUpdateTest {
         assertEquals(0, requests)
     }
 
+    @Test fun aFreshLaunchIsNotSilencedByAnEarlierSuccessfulLookup() {
+        val prior = checkNotNull(checkProductionUpdate(51, true, true, now, 0) { live })
+        val next = checkProductionUpdate(51, true, true, now + 1, prior.nextCheckAt) { live }
+        assertEquals("0.4.23", next?.version)
+    }
+
     @Test fun successfulCheckAndLaterDoNotNagOnEveryHomeVisit() {
         var requests = 0
         val first = checkProductionUpdate(51, true, true, now, 0) { requests++; live }

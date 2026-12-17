@@ -1,13 +1,17 @@
 package com.hebi.quickcut.ui
 
+import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.FontScale
@@ -19,6 +23,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -74,18 +79,31 @@ class StudioDesignInstrumentedTest {
             )
         }
         composeRule.onNodeWithText("홈").performClick()
+        composeRule.waitUntil(10_000L) { lookups.get() >= 2 }
+        composeRule.waitUntil(10_000L) {
+            composeRule.onAllNodesWithText("새 버전이 있습니다").fetchSemanticsNodes().size == 1
+        }
         composeRule.onNodeWithText("새 버전이 있습니다").assertIsDisplayed()
         composeRule.onNodeWithText("0.4.23", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Google Play에서 확인").assertIsEnabled()
+        composeRule.onNodeWithText("Google Play에서 확인").assertIsDisplayed().assertIsEnabled()
         captureIfRequested("update-notice.png")
         composeRule.onNodeWithText("나중에").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("도구").performClick()
+        composeRule.onNodeWithText("홈").performClick()
         composeRule.onNodeWithText("새 버전이 있습니다").assertDoesNotExist()
         composeRule.onNodeWithText("빠른 자르기 시작").assertIsEnabled()
         composeRule.runOnIdle { assertEquals(2, lookups.get()) }
     }
 
     @Test fun largeFontOnSmallPhoneCanReachSettings() {
-        showHome(320, 720, 2f, canRestore = false)
+        val checks = AtomicInteger()
+        val launches = mutableListOf<Intent>()
+        showHome(320, 720, 2f, canRestore = false, launches = launches) {
+            checks.incrementAndGet()
+            null
+        }
+        composeRule.waitUntil(10_000L) { checks.get() == 1 }
+        composeRule.onNodeWithText("새 버전이 있습니다").assertDoesNotExist()
         composeRule.onNodeWithText("설정").performClick()
         composeRule.onNodeWithText("마지막 사용 설정").assertExists()
         composeRule.onNodeWithText("설정 변경")
@@ -98,8 +116,17 @@ class StudioDesignInstrumentedTest {
             composeRule.onNodeWithText("설정").performClick()
             auto.performScrollTo().assertIsOff()
             captureIfRequested("update-settings-large.png")
-            composeRule.onNodeWithText("Google Play에서 업데이트 확인")
-                .performScrollTo().assertIsDisplayed().assertIsEnabled()
+            val app = composeRule.activity
+            @Suppress("DEPRECATION")
+            val build = app.packageManager.getPackageInfo(app.packageName, 0)
+            composeRule.onNodeWithText("현재 버전 ${build.versionName} (${build.longVersionCode})")
+                .performScrollTo().assertIsDisplayed()
+            val manual = composeRule.onNodeWithText("Google Play에서 업데이트 확인")
+            manual.performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+            composeRule.runOnIdle {
+                assertEquals(1, checks.get())
+                assertEquals("market://details?id=com.hebi.quickcut", launches.single().dataString)
+            }
         } finally {
             auto.performScrollTo().performClick().assertIsOn()
         }
@@ -107,7 +134,23 @@ class StudioDesignInstrumentedTest {
 
     @Test fun expandedFoldCanOpenEveryEditorMode() {
         val events = mutableListOf<String>()
-        showHome(840, 720, 1f, canRestore = false, events = events)
+        val launches = mutableListOf<Intent>()
+        showHome(840, 720, 1f, canRestore = false, events = events, launches = launches) {
+            "0.4.23"
+        }
+        composeRule.waitUntil(10_000L) {
+            composeRule.onAllNodesWithText("Google Play에서 확인").fetchSemanticsNodes().size == 1
+        }
+        composeRule.onNodeWithText("Google Play에서 확인").performClick()
+        composeRule.runOnIdle {
+            val launch = launches.single()
+            assertEquals(Intent.ACTION_VIEW, launch.action)
+            assertEquals("com.android.vending", launch.`package`)
+            assertEquals("market://details?id=com.hebi.quickcut", launch.dataString)
+        }
+        composeRule.onNodeWithText("도구").performClick()
+        composeRule.onNodeWithText("홈").performClick()
+        composeRule.onNodeWithText("새 버전이 있습니다").assertDoesNotExist()
         composeRule.onNodeWithText("도구").performClick()
         listOf("빠른 자르기", "일괄 편집", "상세 편집").forEach { label ->
             composeRule.onNode(hasText(label) and hasClickAction())
@@ -135,6 +178,7 @@ class StudioDesignInstrumentedTest {
     private fun showHome(
         width: Int, height: Int, fontScale: Float, canRestore: Boolean,
         events: MutableList<String> = mutableListOf(),
+        launches: MutableList<Intent>? = null,
         checkForUpdate: (suspend () -> String?)? = null,
     ) {
         composeRule.setContent {
@@ -143,20 +187,28 @@ class StudioDesignInstrumentedTest {
                     DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
                         QuickCutTheme(modeOverride = QuickCutThemeMode.LIGHT) {
                             Box(Modifier.fillMaxSize().background(LocalCutPalette.current.background)) {
-                                StudioStartScreen(
-                                    onQuick = { events += "quick" },
-                                    onSelect = { events += "detailed" },
-                                    onBatch = { events += "batch" },
-                                    onExtraction = { events += "segments" },
-                                    onGallery = { events += "gallery" },
-                                    canRestore = canRestore,
-                                    onRestore = { events += "restore" },
-                                    quickSettings = QuickTrimSettings(4_000L, 1_500L, true),
-                                    dateMode = SaveDateMode.ORIGINAL,
-                                    onPreferences = { events += "preferences" },
-                                    onLicenses = { events += "licenses" },
-                                    checkForUpdate = checkForUpdate,
-                                )
+                                val host = LocalContext.current
+                                val context = androidx.compose.runtime.remember(host, launches) {
+                                    if (launches == null) host else object : ContextWrapper(host) {
+                                        override fun startActivity(intent: Intent) { launches.add(intent) }
+                                    }
+                                }
+                                CompositionLocalProvider(LocalContext provides context) {
+                                    StudioStartScreen(
+                                        onQuick = { events += "quick" },
+                                        onSelect = { events += "detailed" },
+                                        onBatch = { events += "batch" },
+                                        onExtraction = { events += "segments" },
+                                        onGallery = { events += "gallery" },
+                                        canRestore = canRestore,
+                                        onRestore = { events += "restore" },
+                                        quickSettings = QuickTrimSettings(4_000L, 1_500L, true),
+                                        dateMode = SaveDateMode.ORIGINAL,
+                                        onPreferences = { events += "preferences" },
+                                        onLicenses = { events += "licenses" },
+                                        checkForUpdate = checkForUpdate,
+                                    )
+                                }
                             }
                         }
                     }

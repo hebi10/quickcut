@@ -40,7 +40,7 @@ def reports():
             assert key not in found and not any(case.find(k) is not None for k in ("failure", "error", "skipped")), key
             found.add(key)
     print("EDITOR", len(found), sorted(found))
-    assert len(found) >= 23 and {name for name, _ in found} == expected, expected
+    assert len(found) >= 24 and {name for name, _ in found} == expected, expected
 
 
 if __name__ == "__main__":

@@ -43,6 +43,16 @@ class CandidateExportTest {
         assertTrue(dest.length() > 0)
     }
 
+    @Test fun hlgRepeatedTransferAllowsTheSameCut(): Unit = runBlocking {
+        val source = fixture("hlg")
+        val timeline = EditTimeline(listOf(VideoClip(1L, Uri.fromFile(source).toString(), 4000L,
+            startMs = 2000L, endMs = 3700L, hasAudio = true)))
+        val dest = File(context.cacheDir, "hlg-prefix.mp4")
+        assertEquals(NativeSmartCutResult(51L, 0L),
+            NativeSmartCutTrimmer.tryExport(context, timeline, dest, {}, copyVideoOnly = true))
+        assertTrue(dest.length() > 0)
+    }
+
     @Test fun unrepresentableHdrCutCannotFallThroughToUnverifiedTranscode(): Unit = runBlocking {
         val source = fixture("hdr")
         val clip = VideoClip(1L, Uri.fromFile(source).toString(), 4000L,

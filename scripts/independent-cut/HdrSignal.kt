@@ -41,7 +41,7 @@ internal class HdrSignal private constructor(
             }
         }
         checkMetadata(edge)
-        // Emit only source mastering and light level payloads, never source timing,
+        // Emit only source static display and transfer payloads, never source timing,
         // hashes or encoder-specific data. A single SEI can contain several messages.
         val result = mutableListOf<ByteArray>()
         for ((index, nal) in edge.withIndex()) {
@@ -55,6 +55,9 @@ internal class HdrSignal private constructor(
         fun from(sps: ByteArray, keyframe: List<ByteArray>): HdrSignal {
             val video = video(sps)
             val metadata = metadata(keyframe)
+            metadata[147]?.let {
+                require(it.single().toInt() == video.transfer) { "Alternative transfer conflicts with SPS" }
+            }
             if (video.transfer == 16) {
                 require(137 in metadata && 144 in metadata) { "Missing HDR10 mastering or light level SEI" }
             }
@@ -113,14 +116,16 @@ internal class HdrSignal private constructor(
                     val size = field()
                     require(size <= end - pos) { "Truncated HEVC SEI payload" }
                     when (kind) {
-                        137, 144 -> {
-                            require(nalType == 39 && size == (if (kind == 137) 24 else 4))
+                        137, 144, 147 -> {
+                            // Mastering display, content light, alternative transfer.
+                            val expected = when (kind) { 137 -> 24; 144 -> 4; else -> 1 }
+                            require(nalType == 39 && size == expected)
                             val bytes = payload.copyOfRange(pos, pos + size).toList()
                             val old = result.put(kind, bytes)
                             require(old == null || old == bytes) { "Conflicting HDR SEI $kind" }
                         }
                         0, 1, 3, 5, 6, 129, 132 -> Unit // timing, filler, user data, recovery, sets, hash
-                        // Includes registered ITU-T T.35 user data (HDR10+) and alternative transfer.
+                        // Includes registered ITU-T T.35 user data (HDR10+).
                         else -> throw IllegalArgumentException("Unsupported or dynamic HEVC SEI $kind")
                     }
                     pos += size

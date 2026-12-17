@@ -45,6 +45,10 @@ def verify(root, src, case, first, end):
         if "-" in case:
             frames = json.loads(run("ffprobe", "-v", "error", "-select_streams", "v:0",
                                     "-show_frames", "-of", "json", dest).stdout)["frames"]
+            if not pq:
+                repeated = bytes.fromhex("000000064e0193011280")
+                assert repeated in source.read_bytes()
+                assert dest.read_bytes().count(repeated) == sum(f["key_frame"] for f in frames)
             for frame in frames:
                 for key in ("color_transfer", "color_primaries", "color_range", "color_space", "pix_fmt"):
                     assert frame[key] == video[key], frame
@@ -91,9 +95,9 @@ def speed(root, src):
 if __name__ == "__main__":
     root, src = map(Path, sys.argv[1:])
     assert __debug__ and not list(root.rglob("forbidden.m4v"))
+    speed(root, src)
     for args in [("hdr", 60, 240), ("hlg", 60, 240), ("tail", 8721, 8961), ("long", 0, 9000)]:
         verify(root, src, *args)
-    speed(root, src)
     for name in ("hdr", "hlg"):
         status, = root.rglob(name + "-device.txt")
         evidence = status.read_text()

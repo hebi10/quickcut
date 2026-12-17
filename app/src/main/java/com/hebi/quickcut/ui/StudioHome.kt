@@ -1,8 +1,5 @@
 package com.hebi.quickcut.ui
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -35,26 +31,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hebi.quickcut.editor.SavedProject
 import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.settings.QuickCutThemeMode
 import com.hebi.quickcut.settings.QuickTrimSettings
-import com.hebi.quickcut.update.openQuickCutPlayListing
+import com.hebi.quickcut.update.PlayUpdateResult
 
 @Composable
 internal fun StudioBrand(
@@ -103,6 +95,7 @@ internal fun StudioStartScreen(
     themeMode: QuickCutThemeMode = QuickCutThemeMode.SYSTEM,
     onThemeModeChange: (QuickCutThemeMode) -> Unit = {},
     onHelp: (String) -> Unit = {},
+    checkForUpdate: (suspend () -> PlayUpdateResult)? = null,
 ) {
     val palette = LocalCutPalette.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -335,7 +328,7 @@ internal fun StudioStartScreen(
                     StudioSettingsPanel("진단 및 정보") {
                         ExportDiagnosticButton()
                         PrivacyPolicyButton()
-                        PlayUpdateSettingsButton()
+                        PlayUpdateSettingsButton(checkForUpdate)
                         TextButton(
                             onClick = onLicenses,
                             modifier = Modifier.heightIn(min = CutSizes.touchTarget),
@@ -378,6 +371,7 @@ internal fun StudioStartScreen(
             }
         }
     }
+    if (selectedTab == 0 && checkForUpdate != null) HomeUpdateNotice(checkForUpdate)
 }
 
 @Composable
@@ -469,40 +463,6 @@ private fun StudioModeCard(
                 tint = palette.secondaryText,
             )
         }
-    }
-}
-
-@Composable
-private fun PlayUpdateSettingsButton() {
-    val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var showOpenError by rememberSaveable { mutableStateOf(false) }
-
-    TextButton(
-        onClick = {
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                showOpenError = !openQuickCutPlayListing { url, targetPackage ->
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(targetPackage))
-                        true
-                    } catch (_: ActivityNotFoundException) {
-                        false
-                    } catch (_: SecurityException) {
-                        false
-                    }
-                }
-            }
-        },
-        modifier = Modifier.heightIn(min = CutSizes.touchTarget).testTag("quickcut-play-update-check"),
-    ) { Text("Google Play에서 업데이트 확인") }
-
-    if (showOpenError) {
-        AlertDialog(
-            onDismissRequest = { showOpenError = false },
-            title = { QuickCutDialogHeading("업데이트 확인 페이지를 열 수 없어요") },
-            text = { Text("기기의 Google Play 또는 웹 브라우저를 확인해 주세요.") },
-            confirmButton = { TextButton(onClick = { showOpenError = false }) { Text("확인") } },
-        )
     }
 }
 

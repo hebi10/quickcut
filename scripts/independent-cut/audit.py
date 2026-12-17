@@ -254,7 +254,7 @@ def main(results, fixtures):
                     notes.append("invalid record")
                 elif r["error"]:
                     rejected = (case == "hdr" and engine == "own"
-                                and re.search(r"unsupported|rejected", r["error"], re.I))
+                                and re.search(r"unsupported|rejected|HdrBoundaryException", r["error"], re.I))
                     notes.append("unsupported" if rejected else "export failed")
                 elif len(outputs.get(r["file"], [])) != 1:
                     missing.append(f"Expected exactly one file: {r['file']}")
@@ -301,8 +301,9 @@ def main(results, fixtures):
     if any(not line.endswith("ok=true") for line in decoded if "-own-" in line):
         missing.append("Android playback regression")
     for case in CUTS:
-        if case == "hdr":
-            continue  # The non-aligned HDR cut must still be declined.
+        if case == "hdr" and all(r["error"] == "HdrBoundaryException" for r in rows
+                                 if r["case"] == case and r["engine"] == "own"):
+            continue  # A separate mandatory device probe verifies the exact capability error.
         own = report["cases"].get(case, {}).get("own", {})
         if own.get("noIssues") != 3 or own.get("ssimCount") != 3:
             missing.append(f"{case}: incomplete or invalid platform exports {own.get('notes')}")

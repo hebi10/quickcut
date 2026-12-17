@@ -100,18 +100,46 @@ internal object AvcBoundary {
         }
     }
 
+    // IndependentCut prevalidates the 30 fps grid. In decode order reference
+    // pictures arrive before their dependants, including references past endUs.
+    internal class InputWindow(private val startUs: Long, private val endUs: Long) {
+        private val tolerance = 2L * 2 * 30 // IndependentCut allows ±2 µs at each endpoint.
+        private val duration = (endUs - startUs) * 30
+        private val count = ((duration + 500_000L) / 1_000_000L).toInt()
+        private val seen = BooleanArray(count)
+        private var remaining = count
+        private var onGrid = count > 0 && kotlin.math.abs(duration - count * 1_000_000L) <= tolerance
+        val complete get() = onGrid && remaining == 0
+
+        fun queued(pts: Long) {
+            if (!onGrid || pts < startUs || pts >= endUs) return
+            val offset = (pts - startUs) * 30
+            val frame = ((offset + 500_000L) / 1_000_000L).toInt()
+            if (frame !in seen.indices || kotlin.math.abs(offset - frame * 1_000_000L) > tolerance) {
+                onGrid = false
+            } else if (!seen[frame]) {
+                seen[frame] = true
+                remaining--
+            }
+        }
+    }
+
     private fun pump(
         source: MediaExtractor, decoder: MediaCodec, encoder: MediaCodec,
         startUs: Long, endUs: Long, width: Int, height: Int, hevc: Boolean,
     ): List<Frame> {
-        val deadline = SystemClock.elapsedRealtime() + 20_000L
+        val started = SystemClock.elapsedRealtime()
+        val deadline = started + 20_000L
+        var queued = 0
+        var copyNs = 0L
+        var waitNs = 0L
         fun guard() = check(SystemClock.elapsedRealtime() < deadline) { "Video boundary timeout at $startUs" }
         val frames = mutableListOf<Frame>()
         val accepted = mutableListOf<Long>()
         val encoded = MediaCodec.BufferInfo()
         var config: ByteArray? = null
         var finished = false
-        fun drain(timeoutUs: Long) {
+        fun drain(timeoutUs: Long): Boolean {
             guard()
             val index = encoder.dequeueOutputBuffer(encoded, timeoutUs)
             if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
@@ -120,7 +148,7 @@ internal object AvcBoundary {
                 config = if (hevc) first.also(::requireHevcMain)
                     else first + checkNotNull(format.getByteBuffer("csd-1")).annexB()
             }
-            if (index < 0) return
+            if (index < 0) return index != MediaCodec.INFO_TRY_AGAIN_LATER
             try {
                 if (encoded.size > 0 && encoded.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
                     val packet = checkNotNull(encoder.getOutputBuffer(index)).annexB()
@@ -139,23 +167,29 @@ internal object AvcBoundary {
             } finally {
                 encoder.releaseOutputBuffer(index, false)
             }
+            return true
         }
         fun acquire(): Int {
+            var waitUs = 0L
             while (true) {
-                drain(0)
-                val index = encoder.dequeueInputBuffer(1_000L)
+                val before = if (waitUs == 0L) 0L else SystemClock.elapsedRealtimeNanos()
+                val index = encoder.dequeueInputBuffer(waitUs)
+                if (waitUs != 0L) waitNs += SystemClock.elapsedRealtimeNanos() - before
                 if (index >= 0) return index
+                waitUs = if (drain(0)) 0L else 1_000L
             }
         }
 
         val decoded = MediaCodec.BufferInfo()
+        val window = InputWindow(startUs, endUs)
+        val copier = PlaneCopier()
         var inputEnded = false
         while (true) {
             guard()
             while (!inputEnded) {
                 val slot = decoder.dequeueInputBuffer(0)
                 if (slot < 0) break
-                val time = source.sampleTime
+                val time = if (window.complete) -1L else source.sampleTime
                 // In decode order a future reference can precede wanted B pictures.
                 if (time < 0 || (time >= endUs && source.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)) {
                     decoder.queueInputBuffer(slot, 0, 0, 0L, EOS)
@@ -164,10 +198,19 @@ internal object AvcBoundary {
                     val size = source.readSampleData(checkNotNull(decoder.getInputBuffer(slot)), 0)
                     check(size > 0)
                     decoder.queueInputBuffer(slot, 0, size, time, 0)
-                    source.advance()
+                    queued++
+                    window.queued(time)
+                    if (!window.complete) source.advance()
                 }
             }
-            val index = decoder.dequeueOutputBuffer(decoded, 1_000L)
+            val pending = frames.size < accepted.size
+            var index = if (pending) decoder.dequeueOutputBuffer(decoded, 0L) else MediaCodec.INFO_TRY_AGAIN_LATER
+            if (index == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (pending && drain(0L)) continue
+                val before = SystemClock.elapsedRealtimeNanos()
+                index = decoder.dequeueOutputBuffer(decoded, 1_000L)
+                waitNs += SystemClock.elapsedRealtimeNanos() - before
+            }
             if (index < 0) continue
             try {
                 val pts = decoded.presentationTimeUs
@@ -176,7 +219,10 @@ internal object AvcBoundary {
                     if (pts >= startUs) {
                         check(accepted.isEmpty() || pts > accepted.last())
                         val slot = acquire()
-                        copy420(checkNotNull(decoder.getOutputImage(index)), checkNotNull(encoder.getInputImage(slot)), width, height)
+                        val before = SystemClock.elapsedRealtimeNanos()
+                        copy420(checkNotNull(decoder.getOutputImage(index)),
+                            checkNotNull(encoder.getInputImage(slot)), width, height, copier)
+                        copyNs += SystemClock.elapsedRealtimeNanos() - before
                         accepted.add(pts)
                         encoder.queueInputBuffer(slot, 0, width * height * 3 / 2, pts, 0)
                     }
@@ -188,8 +234,13 @@ internal object AvcBoundary {
         }
         check(accepted.isNotEmpty()) { "No pictures in video edge [$startUs, $endUs)" }
         encoder.queueInputBuffer(acquire(), 0, 0, endUs, EOS)
+        val flush = SystemClock.elapsedRealtime()
         while (!finished) drain(5_000L)
         check(frames.size == accepted.size) { "Lost video edge picture" }
+        val end = SystemClock.elapsedRealtime()
+        android.util.Log.d("QuickCutBench", "edge=$startUs..$endUs hevc=$hevc size=${width}x$height " +
+            "queued=$queued frames=${frames.size} copyUs=${copyNs / 1000} waitUs=${waitNs / 1000} " +
+            "flushMs=${end - flush} pumpMs=${end - started}")
         return frames
     }
 
@@ -218,7 +269,7 @@ internal object AvcBoundary {
         if (profile != 1) throw UnsupportedOperationException("Only 8-bit HEVC Main is supported (profile $profile)")
     }
 
-    private fun copy420(source: Image, target: Image, width: Int, height: Int) {
+    private fun copy420(source: Image, target: Image, width: Int, height: Int, copier: PlaneCopier) {
         require(source.format == ImageFormat.YUV_420_888 && target.format == ImageFormat.YUV_420_888)
         val crop = source.cropRect
         require(crop.width() == width && crop.height() == height && crop.left % 2 == 0 && crop.top % 2 == 0)
@@ -226,29 +277,61 @@ internal object AvcBoundary {
         val output = target.planes
         for (plane in 0..2) {
             val div = if (plane == 0) 1 else 2
-            val cols = width / div
             val src = input[plane]
             val dst = output[plane]
-            val from = src.buffer.duplicate()
-            val to = dst.buffer.duplicate()
-            val srcStart = from.position() + crop.top / div * src.rowStride + crop.left / div * src.pixelStride
+            val offset = crop.top / div * src.rowStride + crop.left / div * src.pixelStride
+            copier.copy(src.buffer, dst.buffer, width / div, height / div, offset,
+                src.rowStride, dst.rowStride, src.pixelStride, dst.pixelStride)
+        }
+    }
+
+    internal class PlaneCopier {
+        private var input = ByteArray(0)
+        private var output = ByteArray(0)
+
+        fun copy(
+            source: ByteBuffer, target: ByteBuffer, cols: Int, rows: Int, offset: Int,
+            srcRow: Int, dstRow: Int, srcStep: Int, dstStep: Int,
+        ) {
+            val from = source.duplicate()
+            val to = target.duplicate()
+            val srcStart = from.position() + offset
             val dstStart = to.position()
-            if (src.pixelStride == 1 && dst.pixelStride == 1 && src.rowStride == cols && dst.rowStride == cols) {
-                // A tightly packed plane needs one bulk copy, including the 1080p luma plane.
-                from.limit(srcStart + cols * (height / div)).position(srcStart)
-                to.put(from)
-                continue
-            }
-            for (row in 0 until height / div) {
-                val a = srcStart + row * src.rowStride
-                val b = dstStart + row * dst.rowStride
-                if (src.pixelStride == 1 && dst.pixelStride == 1) {
-                    from.limit(a + cols).position(a)
-                    to.position(b)
+            val read = (cols - 1) * srcStep + 1
+            val write = (cols - 1) * dstStep + 1
+            require(srcStart + (rows - 1L) * srcRow + read <= from.limit())
+            require(dstStart + (rows - 1L) * dstRow + write <= to.limit())
+            if (srcStep == 1 && dstStep == 1) {
+                if (srcRow == cols && dstRow == cols) {
+                    from.limit(srcStart + cols * rows).position(srcStart)
                     to.put(from)
-                } else {
-                    for (col in 0 until cols) to.put(b + col * dst.pixelStride, from.get(a + col * src.pixelStride))
+                    return
                 }
+                for (row in 0 until rows) {
+                    val a = srcStart + row * srcRow
+                    from.limit(a + cols).position(a)
+                    to.position(dstStart + row * dstRow)
+                    to.put(from)
+                }
+                return
+            }
+            // Bulk transfers across the direct buffer boundary. U and V can
+            // overlap in either order, so preserve intervening destination bytes.
+            if (input.size < read) input = ByteArray(read)
+            if (output.size < write) output = ByteArray(write)
+            val src = input
+            val dst = output
+            for (row in 0 until rows) {
+                val b = dstStart + row * dstRow
+                from.position(srcStart + row * srcRow)
+                from.get(src, 0, read)
+                if (dstStep > 1) {
+                    to.position(b)
+                    to.get(dst, 0, write)
+                }
+                for (col in 0 until cols) dst[col * dstStep] = src[col * srcStep]
+                to.position(b)
+                to.put(dst, 0, write)
             }
         }
     }

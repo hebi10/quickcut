@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$GITHUB_ACTIONS" == true ]]
+mkdir -p app/src/androidTest/assets
+# Match the AVC and Main10 sources used by android-emulator-check.sh.
+# Deterministic 2-second sync boundaries: reproduce a 4-second head trim.
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i testsrc2=size=320x240:rate=30 \
+  -f lavfi -i sine=frequency=880:sample_rate=44100 \
+  -t 8 -c:v libx264 -preset ultrafast -pix_fmt yuv420p \
+  -g 60 -keyint_min 60 -sc_threshold 0 \
+  -c:a aac -b:a 64k -shortest \
+  app/src/androidTest/assets/quickcut_keyframes.mp4
+
+# Closed GOP B-frames reproduce downloaded videos with reordered timestamps.
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i testsrc2=size=320x240:rate=30 \
+  -f lavfi -i 'aevalsrc=0.1*sin(2*PI*(440+220*floor(t/2))*t):s=44100' \
+  -t 8 -c:v libx264 -preset medium -pix_fmt yuv420p \
+  -bf 2 -g 60 -keyint_min 60 -sc_threshold 0 -flags +cgop \
+  -c:a aac -b:a 64k -shortest \
+  app/src/androidTest/assets/quickcut_bframes.mp4
+
+# Preserve a phone-style display transform without rotating encoded pixels.
+ffmpeg -hide_banner -loglevel error -y \
+  -display_rotation:v:0 -90 -i app/src/androidTest/assets/quickcut_bframes.mp4 -c copy \
+  app/src/androidTest/assets/quickcut_rotated.mp4
+for hdr_variant in sdr pq hlg; do
+  hdr_primaries=bt2020
+  hdr_matrix=bt2020nc
+  hdr_extra=''
+  case "$hdr_variant" in
+    sdr) hdr_primaries=bt709; hdr_matrix=bt709; hdr_transfer=bt709 ;;
+    pq) hdr_transfer=smpte2084; hdr_extra=':master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400' ;;
+    hlg) hdr_transfer=arib-std-b67 ;;
+  esac
+  for bframes in 2 0; do
+    name=main10_$hdr_variant
+    if [[ "$bframes" == 0 ]]; then
+      [[ "$hdr_variant" != sdr ]] || continue
+      name=$hdr_variant
+    fi
+    ffmpeg -v error -y -f lavfi -i 'testsrc2=size=320x240:rate=30' \
+      -f lavfi -i 'sine=frequency=660:sample_rate=44100' -t 8 \
+      -c:v libx265 -preset fast -pix_fmt yuv420p10le -color_range tv \
+      -color_primaries "$hdr_primaries" -colorspace "$hdr_matrix" -color_trc "$hdr_transfer" \
+      -x265-params "pools=1:frame-threads=1:keyint=60:min-keyint=60:scenecut=0:open-gop=0:bframes=$bframes:log-level=error:repeat-headers=1$hdr_extra" \
+      -tag:v hvc1 -c:a aac -b:a 64k -shortest "app/src/androidTest/assets/quickcut_$name.mp4"
+  done
+done

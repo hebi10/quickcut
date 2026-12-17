@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.ContinuationInterceptor
 
-internal data class NativeSmartCutResult(val copiedPackets: Long, val encodedPackets: Long)
+internal data class NativeSmartCutResult(val copiedPackets: Long, val encodedPackets: Long, val independent: Boolean = false)
 
 /** A failed attempt owns only its cache file, never a published gallery item. */
 internal object NativeSmartCutTrimmer {
@@ -61,6 +61,12 @@ internal object NativeSmartCutTrimmer {
         val ranges = NativeSmartCutPlan.rangesUs(timeline) ?: return@withContext unavailable(
             NativeSmartCutPlan.unavailableReason(timeline) ?: FastExportReason.UNKNOWN)
         val clip = timeline.clips.first()
+        if (openPendingDestinationFd == null && timeline.clips.size == 1) {
+            PlatformCut.tryExport(context, clip, destination, copyVideoOnly, onProgress)?.let {
+                return@withContext it
+            }
+            jobContext.ensureActive()
+        }
         if (!available) return@withContext unavailable(FastExportReason.ENGINE_UNAVAILABLE)
         var failureReason = FastExportReason.SOURCE_ACCESS
         try {

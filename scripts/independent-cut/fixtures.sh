@@ -21,3 +21,9 @@ encode hevc 640x360 -c:v libx265 -preset fast -pix_fmt yuv420p -tag:v hvc1 -x265
 encode hdr 640x360 -c:v libx265 -preset fast -pix_fmt yuv420p10le -tag:v hvc1 \
   -color_range tv -color_primaries bt2020 -colorspace bt2020nc -color_trc smpte2084 \
   -x265-params "$opts:repeat-headers=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400"
+encode hlg 640x360 -c:v libx265 -preset fast -pix_fmt yuv420p10le -tag:v hvc1 \
+  -color_range tv -color_primaries bt2020 -colorspace bt2020nc -color_trc arib-std-b67 \
+  -x265-params "$opts:repeat-headers=1"
+ffmpeg -hide_banner -loglevel error -nostdin -f lavfi -i 'testsrc2=size=160x120:rate=30' \
+  -f lavfi -i 'sine=frequency=770:sample_rate=48000' -t 300 -c:v libx264 -preset veryfast \
+  -g 60 -sc_threshold 0 -flags +cgop -bf 2 -ac 2 -c:a aac -b:a 96k "$assets/long.mp4"

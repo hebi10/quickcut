@@ -16,7 +16,12 @@ cp -R third_party/licenses "$main/assets/"
 tar -C app/src/main --exclude=NativeSmartCutTrimmer.kt -cf - AndroidManifest.xml res java | tar -C "$main" -xf -
 test ! -e "$main/$media/NativeSmartCutTrimmer.kt"
 cp scripts/independent-app/PlatformTrimmer.kt "$main/$media/"
-cp scripts/independent-cut/{AacTimeline,AvcBoundary,AvcColor,GopPlan,HevcConfig,IndependentCut,TrialMp4}.kt "$main/$media/"
+cp scripts/independent-cut/{AacTimeline,AvcBoundary,AvcColor,GopPlan,HdrEdge,HdrSignal,HevcConfig,IndependentCut,TrialMp4}.kt "$main/$media/"
+# Also guard validation failures caught after the trimmer returns successfully.
+exporter="$main/$media/VideoExporter.kt"
+test "$(grep -Fc 'val media3Result = if (nativeResult == null) {' "$exporter")" -eq 1
+sed -i '/val media3Result = if (nativeResult == null) {/a\                if (nativeEligible && exportMode != ExportMode.FAST_ONLY) NativeSmartCutTrimmer.checkFallback(context, timeline)' "$exporter"
+grep -Fq 'if (nativeEligible && exportMode != ExportMode.FAST_ONLY) NativeSmartCutTrimmer.checkFallback(context, timeline)' "$exporter"
 cp app/src/androidTest/"$media"/Stage{15,16,17,18,19,20}*.kt "$tests/$media/"
 cp scripts/independent-app/CandidateExportTest.kt "$tests/$media/"
 if grep -RE 'System\.loadLibrary|external fun |NativeSmartCutBridge' "$main/java"; then
@@ -38,3 +43,9 @@ fixture keyframes testsrc2=size=320x240:rate=30 8 880 -g 60 -keyint_min 60 -sc_t
 fixture bframes testsrc2=size=320x240:rate=30 8 440 -preset medium -bf 2 -g 60 -keyint_min 60 -sc_threshold 0 -flags +cgop
 ffmpeg -nostdin -hide_banner -loglevel error -display_rotation:v:0 -90 \
     -i "$tests/assets/quickcut_bframes.mp4" -c copy "$tests/assets/quickcut_rotated.mp4"
+ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=320x240:rate=30' \
+    -f lavfi -i 'sine=frequency=440:sample_rate=44100' -t 4 -c:a aac -b:a 96k -shortest \
+    -c:v libx265 -preset fast -pix_fmt yuv420p10le -tag:v hvc1 -color_range tv -color_primaries bt2020 \
+    -colorspace bt2020nc -color_trc smpte2084 \
+    -x265-params 'pools=1:frame-threads=1:keyint=60:min-keyint=60:scenecut=0:open-gop=0:bframes=0:log-level=error:repeat-headers=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400' \
+    "$tests/assets/quickcut_hdr.mp4"

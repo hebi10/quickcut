@@ -15,12 +15,44 @@ import org.junit.Test
 class CandidateExportTest {
     private val test = InstrumentationRegistry.getInstrumentation()
     private val context = test.targetContext
-    private fun fixture(): File {
-        val source = File(context.cacheDir, "candidate.mp4")
-        test.context.assets.open("quickcut_bframes.mp4").use { asset ->
+    private fun fixture(name: String = "bframes"): File {
+        val source = File(context.cacheDir, "candidate-$name.mp4")
+        test.context.assets.open("quickcut_$name.mp4").use { asset ->
             source.outputStream().use { asset.copyTo(it) }
         }
         return source
+    }
+
+    @Test fun plainCutReencodesOnlyTheLeadingEdge(): Unit = runBlocking {
+        val source = fixture("keyframes")
+        val timeline = EditTimeline(listOf(VideoClip(1L, Uri.fromFile(source).toString(), 8000L,
+            startMs = 700L, endMs = 3700L, hasAudio = true)))
+        val dest = File(context.cacheDir, "single-result.mp4")
+        val report = NativeSmartCutTrimmer.tryExport(context, timeline, dest, {})
+        assertEquals(NativeSmartCutResult(51L, 39L), report)
+        MediaReader.validateExport(dest, 3000L, true)
+    }
+
+    @Test fun hdrCopyOnlyAllowsSafeNonKeyframeEnd(): Unit = runBlocking {
+        val source = fixture("hdr")
+        val timeline = EditTimeline(listOf(VideoClip(1L, Uri.fromFile(source).toString(), 4000L,
+            startMs = 2000L, endMs = 3700L, hasAudio = true)))
+        val dest = File(context.cacheDir, "hdr-prefix.mp4")
+        val report = NativeSmartCutTrimmer.tryExport(context, timeline, dest, {}, copyVideoOnly = true)
+        assertEquals(NativeSmartCutResult(51L, 0L), report)
+        assertTrue(dest.length() > 0)
+    }
+
+    @Test fun unrepresentableHdrCutCannotFallThroughToUnverifiedTranscode(): Unit = runBlocking {
+        val source = fixture("hdr")
+        val clip = VideoClip(1L, Uri.fromFile(source).toString(), 4000L,
+            startMs = 701L, endMs = 3700L, hasAudio = true)
+        val timeline = EditTimeline(listOf(clip))
+        val dest = File(context.cacheDir, "unrepresentable.mp4")
+        assertEquals(null, NativeSmartCutTrimmer.tryExport(context, timeline, dest, {}))
+        assertTrue(!dest.exists())
+        val error = runCatching { NativeSmartCutTrimmer.checkFallback(context, timeline) }.exceptionOrNull()
+        assertTrue(error is IllegalStateException && error.message.orEmpty().contains("HDR"))
     }
 
     @Test fun exportWithActualGalleryWriterAndNoNativeEngine(): Unit = runBlocking {

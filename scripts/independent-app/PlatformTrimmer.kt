@@ -1,6 +1,9 @@
 package com.hebi.quickcut.media
 
 import android.content.Context
+import android.media.MediaCodecInfo.CodecProfileLevel
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.net.Uri
 import com.hebi.quickcut.editor.EditTimeline
 import java.io.File
@@ -61,6 +64,35 @@ internal object NativeSmartCutTrimmer {
             currentCoroutineContext().ensureActive()
             onUnavailable(FastExportReason.CODEC_CONFIGURATION)
             null
+        }
+    }
+
+    // Covers unsupported edit points as well as failures during staged validation.
+    suspend fun checkFallback(context: Context, timeline: EditTimeline) = withContext(Dispatchers.IO) {
+        for (uri in timeline.clips.map { it.uri }.distinct()) {
+            ensureActive()
+            val reader = MediaExtractor()
+            try {
+                reader.setDataSource(context, Uri.parse(uri), null)
+                for (i in 0 until reader.trackCount) {
+                    val track = reader.getTrackFormat(i)
+                    val mime = track.getString(MediaFormat.KEY_MIME) ?: continue
+                    if (!mime.startsWith("video/")) continue
+                    val transfer = track.getInteger(MediaFormat.KEY_COLOR_TRANSFER, 0)
+                    val profile = track.getInteger(MediaFormat.KEY_PROFILE, 0)
+                    val highDepth = mime == MediaFormat.MIMETYPE_VIDEO_HEVC && profile in setOf(
+                        CodecProfileLevel.HEVCProfileMain10, CodecProfileLevel.HEVCProfileMain10HDR10,
+                        CodecProfileLevel.HEVCProfileMain10HDR10Plus)
+                    check(!highDepth && mime != MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION &&
+                        transfer != MediaFormat.COLOR_TRANSFER_ST2084 && transfer != MediaFormat.COLOR_TRANSFER_HLG &&
+                        !track.containsKey(MediaFormat.KEY_HDR_STATIC_INFO) &&
+                        !track.containsKey(MediaFormat.KEY_HDR10_PLUS_INFO)) {
+                        "HDR을 유지할 수 없어 저장을 중단했습니다. 키프레임에 맞춰 다시 선택해 주세요."
+                    }
+                }
+            } finally {
+                reader.release()
+            }
         }
     }
 

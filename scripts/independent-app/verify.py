@@ -21,6 +21,8 @@ def verify_apk():
             assert not re.search(forbidden.encode(), package.read(name), re.I), name
         dex = [package.read(name) for name in package.namelist() if name.endswith(".dex")]
         assert dex and any(b"/IndependentCut;" in item for item in dex)
+        for component in (b"/HdrEdge;", b"/HdrSignal;"):
+            assert any(component in item for item in dex), component
         for item in dex:
             assert b"quickcut_smartcut" not in item and b"/NativeSmartCutBridge;" not in item
             assert b"Lcom/google/android/gms/ads/MobileAds;" not in item
@@ -38,7 +40,7 @@ def reports():
             assert key not in found and not any(case.find(k) is not None for k in ("failure", "error", "skipped")), key
             found.add(key)
     print("EDITOR", len(found), sorted(found))
-    assert len(found) >= 20 and {name for name, _ in found} == expected, expected
+    assert len(found) >= 23 and {name for name, _ in found} == expected, expected
 
 
 if __name__ == "__main__":

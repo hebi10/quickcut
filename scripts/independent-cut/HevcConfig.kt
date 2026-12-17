@@ -3,7 +3,7 @@ package com.hebi.quickcut.media
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 
-/** Single-layer hev1. Main10 is copy-only and retains source parameter sets. */
+/** Single-layer hev1. Retain source sets and account for checked boundary sets. */
 internal object HevcConfig {
     /** The inputs contain the two-byte NAL headers, with no start code or size prefix. */
     fun record(vps: ByteArray, sps: ByteArray, pps: ByteArray): ByteArray {
@@ -72,8 +72,8 @@ internal object HevcConfig {
         header[21] = (layers or (unsigned(21) and other(21) and 4) or 3).toByte()
     }
 
-    private class Bits(nal: ByteArray, type: Int) {
-        private val payload: ByteArray
+    internal class Bits(nal: ByteArray, type: Int) {
+        val payload: ByteArray
         private var offset = 0
 
         init {

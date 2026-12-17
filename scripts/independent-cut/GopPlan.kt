@@ -4,7 +4,7 @@ package com.hebi.quickcut.media
  * Presentation-frame boundaries for one source, including the exclusive end.
  * The caller must first establish that these groups decode independently.
  */
-internal class GopPlan(boundaries: List<Int>) {
+internal class GopPlan(boundaries: List<Int>, private val safeEnds: java.util.BitSet = java.util.BitSet()) {
     val boundaries: List<Int> = java.util.Collections.unmodifiableList(ArrayList(boundaries))
 
     init {
@@ -25,7 +25,7 @@ internal class GopPlan(boundaries: List<Int>) {
         return if (index >= 0) index else -index - 2
     }
 
-    /** Partition [start, end) exactly, keeping incomplete groups for boundary encoding. */
+    /** Partition [start, end) exactly, copying only complete groups or verified prefixes. */
     fun segments(start: Int, end: Int): List<Segment> {
         validate(start, end)
         val result = mutableListOf<Segment>()
@@ -33,7 +33,7 @@ internal class GopPlan(boundaries: List<Int>) {
         while (boundaries[index] < end) {
             val first = boundaries[index]
             val next = boundaries[index + 1]
-            result.add(Segment(maxOf(start, first), minOf(end, next), first >= start && next <= end))
+            result.add(Segment(maxOf(start, first), minOf(end, next), first >= start && (next <= end || safeEnds[end])))
             index++
         }
         return result

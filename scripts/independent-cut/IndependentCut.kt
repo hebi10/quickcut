@@ -106,10 +106,11 @@ internal object IndependentCut {
     }
 
     private class Index(
-        val track: Int, val hevc: Boolean, val width: Int, val height: Int, val copyOnly: Boolean,
+        val track: Int, val hevc: Boolean, val width: Int, val height: Int, val highDepth: Boolean,
         val sets: List<ByteArray>, val header: ByteArray?, starts: List<Int>,
+        safeEnds: java.util.BitSet, val signal: HdrSignal?,
     ) {
-        val plan = GopPlan(starts)
+        val plan = GopPlan(starts, safeEnds)
     }
 
     private fun readSample(extractor: MediaExtractor, buffer: ByteBuffer): List<ByteArray> {
@@ -165,11 +166,13 @@ internal object IndependentCut {
                 require(sets[1].type() == 8 && sets[1][1].toInt() and 192 == 192)
                 require((sets[0][1].toInt() and 255) in setOf(66, 77, 100))
             }
-            val copyOnly = hdr || (header != null && (header[1].toInt() and 31) != 1)
+            val highDepth = hdr || (header != null && (header[1].toInt() and 31) != 1)
             extractor.selectTrack(track)
             val buffer = ByteBuffer.allocate(MAX_PACKET)
             val starts = mutableListOf<Int>()
             val seen = java.util.BitSet()
+            val safeEnds = java.util.BitSet()
+            var signal: HdrSignal? = null
             var count = 0
             var max = -1
             while (extractor.sampleTrackIndex == track) {
@@ -178,20 +181,34 @@ internal object IndependentCut {
                 val index = frameAt(extractor.sampleTime)
                 require(!seen[index])
                 seen.set(index)
-                if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+                val sync = extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                val packet = if (sync || hdr) readSample(extractor, buffer) else null
+                if (hdr) hdrGuard {
+                    val nals = checkNotNull(packet)
+                    if (count == 0) {
+                        val source = HdrSignal.from(sets[1], nals)
+                        require(transfer == 0 || transfer == if (source.transfer == 16)
+                            MediaFormat.COLOR_TRANSFER_ST2084 else MediaFormat.COLOR_TRANSFER_HLG)
+                        signal = source
+                    } else checkNotNull(signal).checkSource(nals)
+                }
+                if (sync) {
                     require(index == count && max == count - 1)
-                    val nals = readSample(extractor, buffer)
+                    val nals = checkNotNull(packet)
                     require(if (hevc) nals.any { it.hevcType() in 19..20 } else nals.any { it.type() == 5 })
                     starts.add(count)
                 }
                 require(starts.isNotEmpty() && index >= starts.last())
                 max = maxOf(index, max)
                 count++
+                // Unique nonnegative display indices and max==count-1 prove that the
+                // decode prefix includes exactly the selected pictures (also with B frames).
+                if (max == count - 1) safeEnds.set(count)
                 extractor.advance()
             }
             require(count > 0 && max == count - 1)
             require(abs(format.getLong(MediaFormat.KEY_DURATION) * 30 - count * 1_000_000L) < 30_000L)
-            return Index(track, hevc, width, height, copyOnly, sets, header, starts + count)
+            return Index(track, hevc, width, height, highDepth, sets, header, starts + count, safeEnds, signal)
         } finally {
             extractor.release()
         }
@@ -212,12 +229,22 @@ internal object IndependentCut {
         return "own-copy-${result.copied}-encode-${result.encoded}"
     }
 
-    class HdrBoundaryException : UnsupportedOperationException("Main10 requires intact GOPs")
+    class HdrBoundaryException(cause: Exception? = null) :
+        UnsupportedOperationException("Cannot guarantee Main10 preservation", cause)
+
+    private inline fun <T> hdrGuard(block: () -> T): T = try {
+        block()
+    } catch (cancel: kotlinx.coroutines.CancellationException) {
+        throw cancel
+    } catch (failure: Exception) {
+        throw HdrBoundaryException(failure)
+    }
 
     data class Result(val copied: Int, val encoded: Int, val audioCopied: Boolean)
 
     suspend fun export(
         source: File, ranges: List<LongRange>, mute: Boolean, destination: File, copyVideoOnly: Boolean,
+        hdrEncode: (String, Long, Long) -> List<AvcBoundary.Frame> = HdrEdge::encode,
     ): Result = coroutineScope {
         require(!destination.exists() && ranges.size in 1..256)
         val info = index(source)
@@ -230,9 +257,33 @@ internal object IndependentCut {
             require(selectionSize <= MAX_FRAMES)
             info.plan.segments(start, end)
         }
-        if ((copyVideoOnly || info.copyOnly) && segments.any { parts -> parts.any { !it.copy } }) {
-            if (info.copyOnly) throw HdrBoundaryException()
-            throw UnsupportedOperationException("Copy-only selection requires intact GOPs")
+        val edges = segments.flatten().filterNot { it.copy }.distinct()
+        if (edges.isNotEmpty() && (copyVideoOnly || info.highDepth && info.signal == null)) {
+            if (info.highDepth) throw HdrBoundaryException()
+            throw UnsupportedOperationException("Cut requires boundary encoding")
+        }
+        // Validate all Main10 edges before creating a destination. Keep a bounded
+        // cache, so an unsupported second edge cannot leave a partial HDR result.
+        val prepared = mutableMapOf<GopPlan.Segment, List<List<ByteArray>>>()
+        info.signal?.let { signal ->
+            var bytes = 0L
+            for (part in edges) {
+                ensureActive()
+                prepared[part] = hdrGuard {
+                    val frames = hdrEncode(source.path, part.left * 1_000_000L / 30, part.right * 1_000_000L / 30)
+                    require(frames.size == part.right - part.left)
+                    frames.mapIndexed { i, frame ->
+                        bytes += frame.data.size
+                        require(bytes <= 24L * 1024 * 1024 && frameAt(frame.ptsUs) == part.left + i)
+                        val nals = units(frame.data)
+                        if (i == 0) signal.restore(nals) else {
+                            require(nals.none { it.hevcType() in 16..34 })
+                            signal.checkSource(nals)
+                            nals
+                        }
+                    }
+                }
+            }
         }
         val audio = if (mute) null else async(Dispatchers.IO) { AacTimeline.prepare(source.path, ranges) }
         val reader = MediaExtractor()
@@ -246,7 +297,8 @@ internal object IndependentCut {
                 var cursor = 0
                 for (parts in segments) {
                     val offset = output.size - parts.first().left
-                    for ((left, right, copy) in parts) {
+                    for (part in parts) {
+                        val (left, right, copy) = part
                         ensureActive()
                         if (copy) {
                             if (cursor != left) {
@@ -266,6 +318,10 @@ internal object IndependentCut {
                                 cursor++
                             }
                             copied += right - left
+                        } else if (info.highDepth) {
+                            for ((i, nals) in prepared.getValue(part).withIndex()) {
+                                hdrGuard { sets.emit(output, offset + left + i, nals, true) }
+                            }
                         } else {
                             val edge = AvcBoundary.encode(source.path, left * 1_000_000L / 30,
                                 right * 1_000_000L / 30, info.hevc)

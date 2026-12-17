@@ -20,6 +20,13 @@ jobs:
     timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
+      - name: Pin the previous engine for paired timings
+        uses: actions/checkout@v4
+        with:
+          ref: 7df4b01d7708fac8d5df7038020d2fc6c6fd8715
+          persist-credentials: false
+          sparse-checkout: scripts/independent-cut
+          path: speed-baseline
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -63,6 +70,12 @@ jobs:
           mkdir -p app/src/androidTest/assets
           bash scripts/independent-cut/fixtures.sh app/src/androidTest/assets
           cp scripts/independent-cut/*.kt app/src/androidTest/java/com/hebi/quickcut/media/
+          dest=app/src/androidTest/java/com/hebi/quickcut/baseline
+          mkdir -p "$dest"
+          for unit in AacTimeline AvcBoundary AvcColor GopPlan HevcConfig IndependentCut TrialMp4; do
+            sed 's/^package com.hebi.quickcut.media$/package com.hebi.quickcut.baseline/' \
+              "speed-baseline/scripts/independent-cut/$unit.kt" > "$dest/$unit.kt"
+          done
           git diff --exit-code -- app/src/main native
           ffmpeg -version
           sha256sum app/src/androidTest/assets/*.mp4
@@ -88,7 +101,7 @@ jobs:
           disable-animations: true
           script: >-
             gradle --no-daemon :app:connectedDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.media.AvcColorTest,com.hebi.quickcut.media.AacTimelineTest,com.hebi.quickcut.media.PreservationTest,com.hebi.quickcut.media.GopPlanTest,com.hebi.quickcut.media.CompareExports
+            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.media.AvcColorTest,com.hebi.quickcut.media.AacTimelineTest,com.hebi.quickcut.media.PreservationTest,com.hebi.quickcut.media.GopPlanTest,com.hebi.quickcut.media.CompareExports,com.hebi.quickcut.media.AvcPumpTest,com.hebi.quickcut.media.SpeedTest,com.hebi.quickcut.media.HdrSignalTest,com.hebi.quickcut.media.HdrEdgeTest,com.hebi.quickcut.media.HdrCutTest
       - name: Audit all paired outputs and edit boundaries
         if: always()
         run: python3 scripts/independent-cut/audit.py app/build/outputs/connected_android_test_additional_output app/src/androidTest/assets

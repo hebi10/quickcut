@@ -8,6 +8,14 @@ import org.junit.Test
 class GopPlanTest {
     private val plan = GopPlan(listOf(0, 60, 120, 180, 240, 300))
 
+    @Test fun aClosedDecodePrefixCanEndBetweenKeyframesButCannotStartThere() {
+        val ends = java.util.BitSet().apply { set(261) }
+        val checked = GopPlan(plan.boundaries, ends)
+        assertEquals(GopPlan.Segment(240, 261, true), checked.segments(21, 261).last())
+        assertEquals(GopPlan.Segment(240, 260, false), checked.segments(21, 260).last())
+        assertEquals(GopPlan.Segment(241, 261, false), checked.segments(241, 261).single())
+    }
+
     @Test fun onlyCompleteGroupsAreCopied() {
         assertEquals(
             listOf(

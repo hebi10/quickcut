@@ -34,8 +34,34 @@ class CutIntegrationTest {
         val timeline = EditTimeline(listOf(VideoClip(1L, uri.toString(), 8000L,
             startMs = start, endMs = end, hasAudio = true)))
         val output = File(context.cacheDir, "cut-$name.mp4")
-        val report = checkNotNull(NativeSmartCutTrimmer.tryExport(context, timeline, output, {},
-            copyVideoOnly = copyOnly)) { "Cut declined for $name" }
+        val report = NativeSmartCutTrimmer.tryExport(context, timeline, output, {}, copyVideoOnly = copyOnly)
+        if (name == "avc" && report?.independent != true) {
+            // Preserve a rejected synthetic export for host-side frame diagnosis.
+            // The production entry point must still succeed independently.
+            val rejected = File(context.cacheDir, "rejected.mp4")
+            IndependentCut.export(CutInput(context, uri), listOf(start * 1000 until end * 1000),
+                false, rejected, false)
+            rejected.copyTo(File(evidence, rejected.name))
+            fun picture(input: Uri, time: Long, label: String) {
+                val reader = android.media.MediaMetadataRetriever()
+                try {
+                    reader.setDataSource(context, input)
+                    val frame = checkNotNull(reader.getScaledFrameAtTime(time,
+                        android.media.MediaMetadataRetriever.OPTION_CLOSEST, 160, 120))
+                    File(evidence, "$label.png").outputStream().use {
+                        check(frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                    frame.recycle()
+                } finally {
+                    reader.release()
+                }
+            }
+            picture(uri, start * 1000, "before")
+            picture(Uri.fromFile(rejected), 0, "after")
+            picture(uri, end * 1000 - 33_333, "before-end")
+            picture(Uri.fromFile(rejected), (end - start) * 1000 - 33_333, "after-end")
+        }
+        checkNotNull(report) { "Cut declined for $name" }
         if (!copyOnly) MediaReader.validateExport(output, end - start, true)
         output.copyTo(File(evidence, "$name.mp4"))
         return report

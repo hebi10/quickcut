@@ -1,6 +1,7 @@
 """Verify targeted XML and independently decode the app's ordinary and HDR cuts."""
 from collections import Counter
 import json
+import re
 from pathlib import Path
 import subprocess
 import xml.etree.ElementTree as ET
@@ -12,7 +13,10 @@ def verify_reports(root):
                                "hlgPrefix", "rotatedVideoRetainsNativePath"),
         "NativeSmartCutInstrumentedTest": ("main10SdrUsesPartialProcessingAndPreservesColor",
                                           "hdr10UsesPartialProcessingAndPreservesColor",
-                                          "hlgUsesPartialProcessingAndPreservesColor"),
+                                          "hlgUsesPartialProcessingAndPreservesColor",
+                                          "mutedNativePartialExportKeepsTheCopiedMiddleAndRemovesTheAudioTrack",
+                                          "threeSecondStartAndTrimmedTailKeepTheirFramesWhileTheMiddleIsCopied",
+                                          "reorderedBFramesKeepTheirCopiedMiddleAndDecodeAcrossBothJoins"),
     }
     found = Counter()
     for report in root.rglob("TEST-*.xml"):
@@ -58,6 +62,14 @@ def verify_cut(root, case):
         assert len(decoded) == expected
         for i, frame in enumerate(decoded):
             assert abs(float(frame["best_effort_timestamp_time"]) - i / 30) < 0.000002, case
+        if case == "avc":
+            graph = ("[0:v]trim=start_frame=21:end_frame=60,settb=1/30,setpts=N[a];"
+                     "[1:v]trim=end_frame=39,settb=1/30,setpts=N[b];[a][b]ssim=stats_file=-")
+            stats = run("ffmpeg", "-v", "error", "-xerror", "-i", source, "-i", output,
+                        "-filter_complex", graph, "-an", "-f", "null", "-").decode()
+            values = [float(v) for v in re.findall(r"All:([0-9.]+)", stats)]
+            assert len(values) == 39 and min(values) >= 0.95, values
+            print("AVC edge minimum SSIM", min(values))
         if case in ("pq", "hlg"):
             transfer = "smpte2084" if case == "pq" else "arib-std-b67"
             assert signal(decoded[0])[0] == ["yuv420p10le", "tv", "bt2020nc", "bt2020", transfer]

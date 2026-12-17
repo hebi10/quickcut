@@ -4,6 +4,7 @@ import android.graphics.ImageFormat
 import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.SystemClock
@@ -80,7 +81,16 @@ internal object AvcBoundary {
                     if (input.containsKey(key)) setInteger(key, input.getInteger(key))
                 }
             }
-            val decoder = MediaCodec.createDecoderByType(mime)
+            // This path reads planes on the CPU. Prefer a software codec that
+            // explicitly supports flexible YUV, even if the default is a surface decoder.
+            val software = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { codec ->
+                !codec.isEncoder && codec.isSoftwareOnly && !codec.isAlias && mime in codec.supportedTypes &&
+                    codec.getCapabilitiesForType(mime).let { caps ->
+                        YUV in caps.colorFormats && caps.isFormatSupported(input)
+                    }
+            }
+            val decoder = if (software != null) MediaCodec.createByCodecName(software.name)
+                else MediaCodec.createDecoderByType(mime)
             try {
                 decoder.configure(input, null, null, 0)
                 decoder.start()

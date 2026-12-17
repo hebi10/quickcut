@@ -253,7 +253,7 @@ def main(results, fixtures):
                     missing.append(f"{case}/{engine}/{r['round']} ambiguous result")
                     notes.append("invalid record")
                 elif r["error"]:
-                    rejected = (case in ("hevc", "hdr") and engine == "own"
+                    rejected = (case == "hdr" and engine == "own"
                                 and re.search(r"unsupported|rejected", r["error"], re.I))
                     notes.append("unsupported" if rejected else "export failed")
                 elif len(outputs.get(r["file"], [])) != 1:
@@ -293,6 +293,15 @@ def main(results, fixtures):
         print("CASE", case, json.dumps(item, ensure_ascii=False), flush=True)
     summary.extend(["", "audit.json에 회차별 품질, 음성 신호 및 시간 오차를 기록했습니다. 경계 이동 의심 표시는 주변 두 프레임까지 축소 영상으로 비교한 참고값입니다. "
                     "이 실험은 실제 기기의 재생 호환성이나 배포 적합성을 보장하지 않습니다."])
+    decode_file = bench.parent / "android-decode.txt"
+    decoded = decode_file.read_text().splitlines() if decode_file.is_file() else []
+    expected_decodes = Counter(Path(r["file"]).stem for r in rows if r["file"] and r["round"] == "1")
+    if Counter(line.partition(" ")[0] for line in decoded) != expected_decodes:
+        missing.append("Incomplete Android decoder report")
+    report["androidDecode"] = decoded
+    for line in decoded:
+        print("PLAYBACK", line, flush=True)
+    summary.extend(["", "### Android sequential playback probe", "", "~~~", *decoded, "~~~"])
     if missing:
         summary.append("측정 근거가 불완전합니다. audit.json의 missing 항목을 확인하세요.")
     (results / "audit.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",

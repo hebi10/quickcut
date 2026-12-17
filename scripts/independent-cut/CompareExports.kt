@@ -92,5 +92,20 @@ class CompareExports {
                 }
             }
         }
+
+        // Keep the diagnostic pass outside every paired timer and after the last export.
+        val playback = File(output, "android-decode.txt")
+        for (case in cases) for (engine in engines) {
+            val name = "$case-$engine-1"
+            val file = File(output, "$name.mp4")
+            if (!file.exists()) continue
+            val frames = inputs.getValue(case).clips.sumOf { it.endUs - it.startUs } * 30 / 1_000_000
+            val status = try {
+                DecoderProbe.read(file, frames.toInt())
+            } catch (failure: Exception) {
+                "ok=false ${failure.javaClass.simpleName} ${failure.message}"
+            }
+            playback.appendText("$name $status\n")
+        }
     }
 }

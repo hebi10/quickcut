@@ -9,21 +9,21 @@ import android.media.MediaFormat
 import android.os.SystemClock
 import java.nio.ByteBuffer
 
-/** Experiment only. Closed GOPs, 8-bit SDR AVC, 30 fps, and a single short edge at a time. */
+/** Experiment only. Closed GOPs, 8-bit SDR AVC or HEVC Main, 30 fps, one short edge at a time. */
 internal object AvcBoundary {
     data class Frame(val ptsUs: Long, val data: ByteArray)
 
     private const val YUV = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
     private const val EOS = MediaCodec.BUFFER_FLAG_END_OF_STREAM
-    private const val AVC = MediaFormat.MIMETYPE_VIDEO_AVC
 
-    /** Returns presentation-ordered Annex B access units, starting with parameter sets and an IDR. */
-    fun encode(path: String, startUs: Long, endUs: Long): List<Frame> {
+    /** Presentation-ordered Annex B access units starting with parameter sets and an IDR (or HEVC CRA). */
+    fun encode(path: String, startUs: Long, endUs: Long, hevc: Boolean = false): List<Frame> {
         require(startUs >= 0 && endUs > startUs && endUs - startUs <= 5_000_000L)
+        val mime = if (hevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
         val source = MediaExtractor()
         try {
             source.setDataSource(path)
-            val track = (0 until source.trackCount).first { source.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == AVC }
+            val track = (0 until source.trackCount).first { source.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == mime }
             source.selectTrack(track)
             source.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val input = source.getTrackFormat(track)
@@ -32,29 +32,42 @@ internal object AvcBoundary {
             require(width in 2..1920 && height in 2..1080 && width % 2 == 0 && height % 2 == 0)
             require(input.getInteger(MediaFormat.KEY_FRAME_RATE, 30) == 30)
             val transfer = input.getInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-            require(transfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO || transfer == 0)
+            if ((transfer != MediaFormat.COLOR_TRANSFER_SDR_VIDEO && transfer != 0) ||
+                input.containsKey(MediaFormat.KEY_HDR_STATIC_INFO) || input.containsKey(MediaFormat.KEY_HDR10_PLUS_INFO)
+            ) throw UnsupportedOperationException("HDR transfer or metadata cannot use an SDR boundary")
+            if (hevc) {
+                val profile = input.getInteger(MediaFormat.KEY_PROFILE, 0)
+                if (profile != 0 && profile != MediaCodecInfo.CodecProfileLevel.HEVCProfileMain) {
+                    throw UnsupportedOperationException("Expected HEVC Main 8-bit, found profile $profile")
+                }
+                // Some extractors omit KEY_PROFILE. Check the bitstream before requesting 8-bit output.
+                requireHevcMain(checkNotNull(input.getByteBuffer("csd-0")).annexB())
+            } else if (input.getInteger(MediaFormat.KEY_PROFILE, 0) == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh10) {
+                throw UnsupportedOperationException("AVC High 10 cannot use an 8-bit boundary")
+            }
             input.setInteger(MediaFormat.KEY_COLOR_FORMAT, YUV)
-            val output = MediaFormat.createVideoFormat(AVC, width, height).apply {
+            val output = MediaFormat.createVideoFormat(mime, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, YUV)
                 setInteger(MediaFormat.KEY_BIT_RATE, (width * height * 24).coerceIn(8_000_000, 36_000_000))
                 setInteger(MediaFormat.KEY_FRAME_RATE, 30)
-                // The splice writer rewrites slice IDs and requires CAVLC, never CABAC.
-                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+                // The AVC splice writer rewrites slice IDs and requires CAVLC.
+                setInteger(MediaFormat.KEY_PROFILE, if (hevc) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+                    else MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 6)
                 setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                 for (key in listOf(MediaFormat.KEY_COLOR_RANGE, MediaFormat.KEY_COLOR_STANDARD, MediaFormat.KEY_COLOR_TRANSFER)) {
                     if (input.containsKey(key)) setInteger(key, input.getInteger(key))
                 }
             }
-            val decoder = MediaCodec.createDecoderByType(AVC)
+            val decoder = MediaCodec.createDecoderByType(mime)
             try {
                 decoder.configure(input, null, null, 0)
                 decoder.start()
-                val encoder = MediaCodec.createEncoderByType(AVC)
+                val encoder = MediaCodec.createEncoderByType(mime)
                 try {
                     encoder.configure(output, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                     encoder.start()
-                    return pump(source, decoder, encoder, startUs, endUs, width, height)
+                    return pump(source, decoder, encoder, startUs, endUs, width, height, hevc)
                 } finally {
                     encoder.release()
                 }
@@ -68,10 +81,10 @@ internal object AvcBoundary {
 
     private fun pump(
         source: MediaExtractor, decoder: MediaCodec, encoder: MediaCodec,
-        startUs: Long, endUs: Long, width: Int, height: Int,
+        startUs: Long, endUs: Long, width: Int, height: Int, hevc: Boolean,
     ): List<Frame> {
         val deadline = SystemClock.elapsedRealtime() + 20_000L
-        fun guard() = check(SystemClock.elapsedRealtime() < deadline) { "AVC boundary timeout at $startUs" }
+        fun guard() = check(SystemClock.elapsedRealtime() < deadline) { "Video boundary timeout at $startUs" }
         val frames = mutableListOf<Frame>()
         val accepted = mutableListOf<Long>()
         val encoded = MediaCodec.BufferInfo()
@@ -82,8 +95,9 @@ internal object AvcBoundary {
             val index = encoder.dequeueOutputBuffer(encoded, timeoutUs)
             if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val format = encoder.outputFormat
-                config = checkNotNull(format.getByteBuffer("csd-0")).annexB() +
-                    checkNotNull(format.getByteBuffer("csd-1")).annexB()
+                val first = checkNotNull(format.getByteBuffer("csd-0")).annexB()
+                config = if (hevc) first.also(::requireHevcMain)
+                    else first + checkNotNull(format.getByteBuffer("csd-1")).annexB()
             }
             if (index < 0) return
             try {
@@ -91,6 +105,10 @@ internal object AvcBoundary {
                     val packet = checkNotNull(encoder.getOutputBuffer(index)).annexB()
                     val data = if (frames.isEmpty()) {
                         check(encoded.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) { "Edge lacks sync sample" }
+                        if (hevc) {
+                            val firstSlice = packet.hevcHeaders().firstOrNull { it.second < 32 }
+                            check(firstSlice != null && firstSlice.second in 19..21) { "HEVC edge lacks IDR or CRA" }
+                        }
                         checkNotNull(config) + packet
                     } else packet
                     check(encoded.presentationTimeUs == accepted[frames.size]) { "Encoder reordered or shifted frames" }
@@ -113,20 +131,19 @@ internal object AvcBoundary {
         var inputEnded = false
         while (true) {
             guard()
-            if (!inputEnded) {
+            while (!inputEnded) {
                 val slot = decoder.dequeueInputBuffer(0)
-                if (slot >= 0) {
-                    val time = source.sampleTime
-                    // In decode order a future reference can precede wanted B pictures.
-                    if (time < 0 || (time >= endUs && source.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)) {
-                        decoder.queueInputBuffer(slot, 0, 0, 0L, EOS)
-                        inputEnded = true
-                    } else {
-                        val size = source.readSampleData(checkNotNull(decoder.getInputBuffer(slot)), 0)
-                        check(size > 0)
-                        decoder.queueInputBuffer(slot, 0, size, time, 0)
-                        source.advance()
-                    }
+                if (slot < 0) break
+                val time = source.sampleTime
+                // In decode order a future reference can precede wanted B pictures.
+                if (time < 0 || (time >= endUs && source.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)) {
+                    decoder.queueInputBuffer(slot, 0, 0, 0L, EOS)
+                    inputEnded = true
+                } else {
+                    val size = source.readSampleData(checkNotNull(decoder.getInputBuffer(slot)), 0)
+                    check(size > 0)
+                    decoder.queueInputBuffer(slot, 0, size, time, 0)
+                    source.advance()
                 }
             }
             val index = decoder.dequeueOutputBuffer(decoded, 1_000L)
@@ -148,10 +165,10 @@ internal object AvcBoundary {
                 decoder.releaseOutputBuffer(index, false)
             }
         }
-        check(accepted.isNotEmpty()) { "No pictures in AVC edge [$startUs, $endUs)" }
+        check(accepted.isNotEmpty()) { "No pictures in video edge [$startUs, $endUs)" }
         encoder.queueInputBuffer(acquire(), 0, 0, endUs, EOS)
         while (!finished) drain(5_000L)
-        check(frames.size == accepted.size) { "Lost AVC edge picture" }
+        check(frames.size == accepted.size) { "Lost video edge picture" }
         return frames
     }
 
@@ -161,6 +178,23 @@ internal object AvcBoundary {
         check(bytes.size >= 5 && bytes[0].toInt() == 0 && bytes[1].toInt() == 0 &&
             (bytes[2].toInt() == 1 || (bytes[2].toInt() == 0 && bytes[3].toInt() == 1))) { "Expected Annex B" }
         return bytes
+    }
+
+    /** NAL header offset and nal_unit_type. Both three- and four-byte start codes end in 00 00 01. */
+    private fun ByteArray.hevcHeaders(): Sequence<Pair<Int, Int>> = sequence {
+        for (i in 3 until size - 1) {
+            if (this@hevcHeaders[i - 3].toInt() == 0 && this@hevcHeaders[i - 2].toInt() == 0 &&
+                this@hevcHeaders[i - 1].toInt() == 1
+            ) yield(i to ((this@hevcHeaders[i].toInt() ushr 1) and 63))
+        }
+    }
+
+    private fun requireHevcMain(data: ByteArray) {
+        val parameters = data.hevcHeaders().filter { it.second in 32..34 }.toList()
+        check(parameters.map { it.second } == listOf(32, 33, 34)) { "Expected one HEVC VPS/SPS/PPS" }
+        // SPS: two header bytes, one byte of VPS/sublayer fields, then general_profile_idc.
+        val profile = data[parameters[1].first + 3].toInt() and 31
+        if (profile != 1) throw UnsupportedOperationException("Only 8-bit HEVC Main is supported (profile $profile)")
     }
 
     private fun copy420(source: Image, target: Image, width: Int, height: Int) {

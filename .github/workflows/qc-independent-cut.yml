@@ -1,4 +1,4 @@
-name: QuickCut independent AVC trial
+name: QuickCut independent cut trial
 
 on:
   pull_request:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   compare:
-    name: Compare independent AVC and native engines on API 35
+    name: Compare independent and native engines on API 35
     runs-on: ubuntu-24.04
     timeout-minutes: 85
     steps:
@@ -88,7 +88,7 @@ jobs:
           disable-animations: true
           script: >-
             gradle --no-daemon :app:connectedDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.media.CompareExports
+            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.media.GopPlanTest,com.hebi.quickcut.media.CompareExports
       - name: Audit all paired outputs and edit boundaries
         if: always()
         run: python3 scripts/independent-cut/audit.py app/build/outputs/connected_android_test_additional_output app/src/androidTest/assets

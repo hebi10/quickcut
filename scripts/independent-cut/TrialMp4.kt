@@ -4,7 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
 
-/** Bounded experiment only. AVC at 30 fps, optional mono 44.1 kHz AAC, zero rotation. */
+/** Bounded experiment only. AVC/HEVC at 30 fps, optional mono 44.1 kHz AAC, zero rotation. */
 internal object TrialMp4 {
     data class Picture(val displayIndex: Int, val sync: Boolean, val data: ByteArray)
 
@@ -30,9 +30,9 @@ internal object TrialMp4 {
     }
 
     fun writeFile(file: File, width: Int, height: Int, sps: List<ByteArray>, pps: List<ByteArray>,
-                  pictures: List<Picture>, sound: AacTimeline.Track?) {
+                  pictures: List<Picture>, sound: AacTimeline.Track?, hevcConfig: ByteArray?) {
         val head = bytes {
-            box("ftyp") { writeBytes("isom"); writeInt(512); writeBytes("isomiso2avc1mp41") }
+            box("ftyp") { writeBytes("isom"); writeInt(512); writeBytes(if (hevcConfig == null) "isomiso2avc1mp41" else "isomiso6mp41") }
         }
         val videoOffset = head.size + 8
         val audioOffset = videoOffset + pictures.sumOf { it.data.size }
@@ -83,11 +83,12 @@ internal object TrialMp4 {
                                 box("stbl") {
                                     box("stsd") {
                                         writeInt(0); writeInt(1)
-                                        if (video) box("avc1") {
+                                        if (video) box(if (hevcConfig == null) "avc1" else "hev1") {
                                             writeLong(1); write(ByteArray(16)); writeShort(width); writeShort(height)
                                             writeInt(72 shl 16); writeInt(72 shl 16); writeInt(0); writeShort(1)
                                             write(ByteArray(32)); writeShort(24); writeShort(-1)
-                                            box("avcC") {
+                                            if (hevcConfig != null) box("hvcC") { write(hevcConfig) }
+                                            else box("avcC") {
                                                 writeByte(1); write(sps.first(), 1, 3); writeByte(255)
                                                 writeByte(224 + sps.size)
                                                 for (n in sps) { writeShort(n.size); write(n) }

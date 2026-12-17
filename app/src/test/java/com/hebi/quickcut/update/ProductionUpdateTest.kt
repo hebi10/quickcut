@@ -3,23 +3,19 @@ package com.hebi.quickcut.update
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProductionUpdateTest {
     private val live = "com.hebi.quickcut production published-full 52 0.4.23"
-    private val now = 1_800_000_000_000L
-    private val hour = 3_600_000L
-
-    private fun newerProductionVersion(line: String, installed: Long) =
-        checkProductionUpdate(installed, true, true, now, 0) { line }?.version
+    private fun check(line: String, installed: Long = 51) =
+        checkProductionUpdate(installed, fromPlay = true) { line }
 
     @Test fun onlyANewerVersionCodePrompts() {
-        assertEquals("0.4.23", newerProductionVersion(live, 51))
-        assertEquals("0.4.23", newerProductionVersion("$live\r\n", 51))
-        assertNull(newerProductionVersion(live, 52))
-        assertNull(newerProductionVersion(live, 53))
-        assertNull(newerProductionVersion(live, 0))
+        assertEquals(ProductionUpdate.Available("0.4.23"), check(live))
+        assertEquals(ProductionUpdate.Available("0.4.23"), check("$live\r\n"))
+        assertEquals(ProductionUpdate.Current, check(live, 52))
+        assertEquals(ProductionUpdate.Current, check(live, 53))
+        assertEquals(ProductionUpdate.Unavailable, check(live, 0))
     }
 
     @Test fun ignoresOtherAppsTracksAndUnconfirmedRollouts() {
@@ -31,7 +27,7 @@ class ProductionUpdateTest {
             live.replace("published-full", "staged"),
             live.replace("published-full", "draft"),
             live.replace("published-full", "halted"),
-        ).forEach { assertNull(it, newerProductionVersion(it, 51)) }
+        ).forEach { assertEquals(it, ProductionUpdate.Unavailable, check(it)) }
     }
 
     @Test fun rejectsInvalidDataAndNeverDisplaysRemoteInstructionsOrLinks() {
@@ -41,7 +37,7 @@ class ProductionUpdateTest {
             live.replace("52", "052"), live.replace("52", "99999999999999999999999"),
             live.replace("52", "-1"), live.replace("0.4.23", "0a4b23"),
             live.replace("0.4.23", "0.4.23\u202E"),
-        ).forEach { assertNull(it, newerProductionVersion(it, 51)) }
+        ).forEach { assertEquals(it, ProductionUpdate.Unavailable, check(it)) }
     }
 
     @Test fun boundsTheResponseEvenWhenTheLengthIsUnknown() {
@@ -50,51 +46,35 @@ class ProductionUpdateTest {
         assertNull(readVersionRecord(byteArrayOf(0x80.toByte()).inputStream()))
     }
 
-    @Test fun skipsNonPlayBuildsAndDisabledChecksBeforeOpeningTheNetwork() {
-        var requests = 0
-        val fetch = { requests++; live }
-        assertNull(checkProductionUpdate(51, false, true, now, 0, fetch))
-        assertNull(checkProductionUpdate(51, true, false, now, 0, fetch))
-        assertNull(checkProductionUpdate(0, true, true, now, 0, fetch))
-        assertEquals(0, requests)
+    @Test fun skipsNonPlayBuildsAndInvalidInstallsBeforeOpeningTheNetwork() {
+        val fetch = { error("unexpected network request") }
+        assertEquals(ProductionUpdate.Unavailable, checkProductionUpdate(51, false, fetch))
+        assertEquals(ProductionUpdate.Unavailable, checkProductionUpdate(0, true, fetch))
     }
 
     @Test fun aFreshLaunchIsNotSilencedByAnEarlierSuccessfulLookup() {
-        val prior = checkNotNull(checkProductionUpdate(51, true, true, now, 0) { live })
-        val next = checkProductionUpdate(51, true, true, now + 1, prior.nextCheckAt) { live }
-        assertEquals("0.4.23", next?.version)
-    }
-
-    @Test fun successfulCheckAndLaterDoNotNagOnEveryHomeVisit() {
         var requests = 0
-        val first = checkProductionUpdate(51, true, true, now, 0) { requests++; live }
-        assertEquals("0.4.23", first?.version)
-        val next = checkNotNull(first).nextCheckAt
-        assertEquals(now + 24 * hour, next)
-        assertNull(checkProductionUpdate(51, true, true, next - 1, next) { requests++; live })
-        val second = checkProductionUpdate(51, true, true, next, next) { requests++; live }
-        assertEquals("0.4.23", second?.version)
+        repeat(2) {
+            val result = checkProductionUpdate(51, true) { requests++; live }
+            assertEquals(ProductionUpdate.Available("0.4.23"), result)
+        }
         assertEquals(2, requests)
     }
 
-    @Test fun networkErrorsAndInvalidRepliesStaySilentAndBackOff() {
-        for (fetch in listOf<() -> String?>({ throw IOException("offline") }, { null }, { "wrong" })) {
-            val result = checkNotNull(checkProductionUpdate(51, true, true, now, 0, fetch))
-            assertNull(result.version)
-            assertEquals(now + hour, result.nextCheckAt)
+    @Test fun networkErrorsNeverClaimTheInstalledVersionIsCurrent() {
+        for (fetch in listOf<() -> String?>({ throw IOException("offline") }, { null }, { throw SecurityException() })) {
+            assertEquals(ProductionUpdate.Unavailable, checkProductionUpdate(51, true, fetch))
         }
     }
 
-    @Test fun inactiveAndOlderReleasesAreSuccessfulQuietChecks() {
-        for (line in listOf("com.hebi.quickcut production inactive\n", live)) {
-            val result = checkNotNull(checkProductionUpdate(60, true, true, now, 0) { line })
-            assertNull(result.version)
-            assertEquals(now + 24 * hour, result.nextCheckAt)
-        }
+    @Test fun retriesOnANewLaunchAfterOfflineOrInactiveResult() {
+        assertEquals(ProductionUpdate.Unavailable, checkProductionUpdate(51, true) { null })
+        assertEquals(ProductionUpdate.Unavailable, check("com.hebi.quickcut production inactive\n"))
+        assertEquals(ProductionUpdate.Available("0.4.23"), check(live))
     }
 
-    @Test fun deviceClockMovingBackCannotDisableChecksIndefinitely() {
-        assertTrue(checkProductionUpdate(51, true, true, now, now + 48 * hour) { live } != null)
-        assertNull(checkProductionUpdate(51, true, true, now, now + hour) { live })
+    @Test fun neverParsesCodesAboveThePlayLimit() {
+        assertEquals(ProductionUpdate.Unavailable, check(live.replace("52", "2100000001")))
+        assertEquals(ProductionUpdate.Available("0.4.23"), check(live.replace("52", "2100000000")))
     }
 }

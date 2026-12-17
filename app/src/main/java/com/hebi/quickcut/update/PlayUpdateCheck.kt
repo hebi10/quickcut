@@ -4,10 +4,10 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import com.hebi.quickcut.settings.QuickCutSettings
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,15 +33,16 @@ private fun fetchPublishedVersion(): String? {
 }
 
 @Suppress("DEPRECATION")
-internal suspend fun availableProductionUpdate(context: Context, settings: QuickCutSettings): String? =
+internal suspend fun availableProductionUpdate(context: Context): ProductionUpdate =
     withContext(Dispatchers.IO) {
         checkLock.withLock {
-            if (!settings.automaticUpdatesEnabled() ||
-                context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-            ) return@withLock null
+            currentCoroutineContext().ensureActive()
+            if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+                return@withLock ProductionUpdate.Unavailable
+            }
             val packages = context.packageManager
             val id = context.packageName
-            val result = try {
+            try {
                 val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     packages.getInstallSourceInfo(id).installingPackageName
                 } else {
@@ -50,22 +51,14 @@ internal suspend fun availableProductionUpdate(context: Context, settings: Quick
                 checkProductionUpdate(
                     installed = packages.getPackageInfo(id, 0).longVersionCode,
                     fromPlay = installer == "com.android.vending",
-                    enabled = settings.automaticUpdatesEnabled(),
-                    now = System.currentTimeMillis(),
-                    nextCheckAt = settings.nextUpdateCheckAt(),
                     fetch = ::fetchPublishedVersion,
                 )
             } catch (_: PackageManager.NameNotFoundException) {
-                null
+                ProductionUpdate.Unavailable
             } catch (_: IllegalArgumentException) {
-                null
+                ProductionUpdate.Unavailable
             } catch (_: SecurityException) {
-                null
-            } ?: return@withLock null
-            // A lookup finishing after leaving Home must not consume the next notice.
-            ensureActive()
-            if (!settings.automaticUpdatesEnabled()) return@withLock null
-            settings.scheduleNextUpdateCheck(result.nextCheckAt)
-            result.version
+                ProductionUpdate.Unavailable
+            }
         }
     }

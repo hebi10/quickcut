@@ -41,12 +41,6 @@ class QuickCutSettings(context: Context) {
         preferences.edit().putBoolean("check_production_updates", enabled).apply()
     }
 
-    internal fun nextUpdateCheckAt(): Long = preferences.getLong("next_update_check_at", 0L)
-
-    internal fun scheduleNextUpdateCheck(at: Long) {
-        preferences.edit().putLong("next_update_check_at", at).apply()
-    }
-
     fun loadThemeMode(): QuickCutThemeMode = runCatching {
         QuickCutThemeMode.valueOf(
             preferences.getString("theme_mode", QuickCutThemeMode.SYSTEM.name)

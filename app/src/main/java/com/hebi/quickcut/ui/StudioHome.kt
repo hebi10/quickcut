@@ -46,6 +46,7 @@ import com.hebi.quickcut.editor.SavedProject
 import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.settings.QuickCutThemeMode
 import com.hebi.quickcut.settings.QuickTrimSettings
+import com.hebi.quickcut.update.ProductionUpdate
 
 @Composable
 internal fun StudioBrand(
@@ -94,7 +95,7 @@ internal fun StudioStartScreen(
     themeMode: QuickCutThemeMode = QuickCutThemeMode.SYSTEM,
     onThemeModeChange: (QuickCutThemeMode) -> Unit = {},
     onHelp: (String) -> Unit = {},
-    checkForUpdate: (suspend () -> String?)? = null,
+    checkForUpdate: (suspend () -> ProductionUpdate)? = null,
 ) {
     val palette = LocalCutPalette.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -327,7 +328,7 @@ internal fun StudioStartScreen(
                     StudioSettingsPanel("진단 및 정보") {
                         ExportDiagnosticButton()
                         PrivacyPolicyButton()
-                        PlayUpdateSettingsButton()
+                        PlayUpdateSettingsButton(checkForUpdate)
                         TextButton(
                             onClick = onLicenses,
                             modifier = Modifier.heightIn(min = CutSizes.touchTarget),

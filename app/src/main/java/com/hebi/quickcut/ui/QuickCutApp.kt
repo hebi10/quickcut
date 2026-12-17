@@ -92,6 +92,7 @@ import com.hebi.quickcut.media.MediaOperationDiagnostics
 import com.hebi.quickcut.settings.QuickCutSettings
 import com.hebi.quickcut.settings.QuickCutThemeMode
 import com.hebi.quickcut.settings.QuickTrimSettings
+import com.hebi.quickcut.update.ProductionUpdate
 import com.hebi.quickcut.update.availableProductionUpdate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -459,7 +460,7 @@ fun QuickCutApp(
                     !showLicenses && !showLastSettings && !showSaveOptions && pendingOriginalAction == null &&
                     !inspectingExport && exportReview == null
                 ) {
-                    { availableProductionUpdate(context.applicationContext, settings) }
+                    { availableProductionUpdate(context.applicationContext) }
                 } else null,
                 onQuick = { quickPicker.launch(arrayOf("video/*")) },
                 onSelect = { picker.launch(arrayOf("video/*")) },
@@ -822,7 +823,7 @@ fun QuickCutApp(
 
 @Composable
 private fun StartScreen(
-    checkForUpdate: (suspend () -> String?)?,
+    checkForUpdate: (suspend () -> ProductionUpdate)?,
     onQuick: () -> Unit,
     onSelect: () -> Unit,
     onBatch: () -> Unit,

@@ -1,0 +1,76 @@
+"""Verify targeted XML and independently decode the app's ordinary and HDR cuts."""
+from collections import Counter
+import json
+from pathlib import Path
+import subprocess
+import xml.etree.ElementTree as ET
+
+
+def verify_reports(root):
+    expected = {
+        "CutIntegrationTest": ("contentUriPreservesSourceAndCopiesSafeTail", "pqPrefix",
+                               "hlgPrefix", "rotatedVideoRetainsNativePath"),
+        "NativeSmartCutInstrumentedTest": ("main10SdrUsesPartialProcessingAndPreservesColor",
+                                          "hdr10UsesPartialProcessingAndPreservesColor",
+                                          "hlgUsesPartialProcessingAndPreservesColor"),
+    }
+    found = Counter()
+    for report in root.rglob("TEST-*.xml"):
+        for case in ET.parse(report).iter("testcase"):
+            key = (case.attrib["classname"].split(".")[-1], case.attrib["name"])
+            assert all(case.find(tag) is None for tag in ("skipped", "failure", "error")), key
+            found[key] += 1
+    assert found == Counter((cls, name) for cls, names in expected.items() for name in names), found
+    print("Verified", len(found), "targeted instrumentation cases")
+
+
+def run(*args):
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, timeout=90).stdout
+
+
+def hashes(path):
+    raw = run("ffmpeg", "-v", "error", "-xerror", "-i", path, "-map", "0:v:0",
+              "-fps_mode", "passthrough", "-f", "framemd5", "-")
+    return [line.split(b",")[-1].strip() for line in raw.splitlines() if line and not line.startswith(b"#")]
+
+
+def frames(path):
+    return json.loads(run("ffprobe", "-v", "error", "-select_streams", "v:0",
+                          "-show_frames", "-of", "json", path))["frames"]
+
+
+def signal(frame):
+    return ([frame[key] for key in ("pix_fmt", "color_range", "color_space", "color_primaries", "color_transfer")],
+            [side for side in frame.get("side_data_list", [])
+             if side["side_data_type"] in ("Mastering display metadata", "Content light level metadata")])
+
+
+def verify_cut(root, case):
+    output, = root.rglob(case + ".mp4")
+    source = Path("app/src/androidTest/assets/quickcut_" + ("keyframes" if case == "avc" else case) + ".mp4")
+    out = hashes(output)
+    expected = {"rotated": 135, "avc": 90, "hlg": 51, "pq": 51}[case]
+    assert len(out) == expected, case
+    run("ffmpeg", "-v", "error", "-xerror", "-i", output, "-map", "0:a:0", "-f", "null", "-")
+    if case != "rotated":
+        assert out[-51:] == hashes(source)[60:111], case
+        decoded = frames(output)
+        assert len(decoded) == expected
+        for i, frame in enumerate(decoded):
+            assert abs(float(frame["best_effort_timestamp_time"]) - i / 30) < 0.000002, case
+        if case in ("pq", "hlg"):
+            transfer = "smpte2084" if case == "pq" else "arib-std-b67"
+            assert signal(decoded[0])[0] == ["yuv420p10le", "tv", "bt2020nc", "bt2020", transfer]
+            if case == "pq":
+                assert len(signal(decoded[0])[1]) == 2
+            assert list(map(signal, decoded)) == list(map(signal, frames(source)[60:111])), case
+    print("Verified production cut", case, len(out), "decoded frames and audio")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Assertions required")
+    outputs = Path("app/build/outputs")
+    verify_reports(outputs / "androidTest-results/connected")
+    for name in ("avc", "pq", "hlg", "rotated"):
+        verify_cut(outputs / "connected_android_test_additional_output", name)

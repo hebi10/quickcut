@@ -301,6 +301,9 @@ class VideoExporter(private val context: Context) {
                         throw IOException("이전 저장 시도의 임시 파일을 정리할 수 없습니다.")
                     }
                 }
+                if (nativeEligible && timeline.clips.size == 1) {
+                    PlatformCut.checkFallback(context, timeline.clips.first())
+                }
                 val optimizeTrim = if (outputPlan == null && !hasEffects) timeline.clips.singleOrNull()?.let { clip ->
                     withContext(Dispatchers.IO) { ExactTrimOptimization.canOptimize(context, clip) }
                 } ?: false else false
@@ -310,7 +313,8 @@ class VideoExporter(private val context: Context) {
                         optimizeTrim && outputPlan == null, onStage, outputPlan)
                 }
             } else {
-                Log.i("QuickCutExport", "method=native_smart_cut copiedVideoPackets=" +
+                val engine = if (nativeResult.independent) "platform_cut" else "native_smart_cut"
+                Log.i("QuickCutExport", "method=$engine copiedVideoPackets=" +
                     nativeResult.copiedPackets + " encodedVideoPackets=" + nativeResult.encodedPackets)
                 null
             }

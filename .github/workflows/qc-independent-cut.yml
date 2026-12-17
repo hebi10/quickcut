@@ -1,0 +1,106 @@
+name: QuickCut independent AVC trial
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/qc-independent-cut.yml"
+      - "scripts/independent-cut/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: Compare independent AVC and native engines on API 35
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.4.1"
+      - name: Install missing native and video fixture prerequisites
+        timeout-minutes: 22
+        run: |
+          set -euo pipefail
+          missing=()
+          for tool in cmake nasm pkg-config ffmpeg; do
+            command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+          done
+          if (( ${#missing[@]} > 0 )); then
+            sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends "${missing[@]}"
+          fi
+      - name: Install Android SDK and NDK
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;27.3.13750724"
+      - name: Restore native build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/native-smartcut
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: native-smartcut-${{ runner.os }}-${{ hashFiles('scripts/build-native-smartcut.sh', 'scripts/native-smartcut-sources.json') }}-${{ hashFiles('native/**') }}
+          restore-keys: |
+            native-smartcut-${{ runner.os }}-${{ hashFiles('scripts/build-native-smartcut.sh', 'scripts/native-smartcut-sources.json') }}-
+            native-smartcut-${{ runner.os }}-
+      - name: Build pinned native smart-cut engine
+        run: bash scripts/build-native-smartcut.sh
+      - name: Prepare synthetic clips and comparison-only build
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/androidTest/assets
+          bash scripts/independent-cut/fixtures.sh app/src/androidTest/assets
+          cp scripts/independent-cut/*.kt app/src/androidTest/java/com/hebi/quickcut/media/
+          git diff --exit-code -- app/src/main native
+          ffmpeg -version
+          sha256sum app/src/androidTest/assets/*.mp4
+      - name: Compile application and instrumentation APKs
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Measure both paths with the same inputs on API 35
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 4096M
+          ram-size: 3072M
+          heap-size: 256M
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -no-metrics -partition-size 4096
+          disable-animations: true
+          script: >-
+            gradle --no-daemon :app:connectedDebugAndroidTest
+            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.media.CompareExports
+      - name: Audit all paired outputs and edit boundaries
+        if: always()
+        run: python3 scripts/independent-cut/audit.py app/build/outputs/connected_android_test_additional_output app/src/androidTest/assets
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quickcut-independent-cut-api35
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            app/src/androidTest/assets/*.mp4
+            app/build/outputs/connected_android_test_additional_output/
+            app/build/outputs/androidTest-results/connected/**/*.xml
+            app/build/outputs/androidTest-results/connected/**/logcat*

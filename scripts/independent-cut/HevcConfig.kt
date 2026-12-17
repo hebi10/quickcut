@@ -3,10 +3,7 @@ package com.hebi.quickcut.media
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 
-/**
- * hvcC payload for the single-layer hev1 experiment. The caller checks SDR signalling
- * before splicing. Main profile and eight-bit samples alone do not establish SDR.
- */
+/** Single-layer hev1. Main10 is copy-only and retains source parameter sets. */
 internal object HevcConfig {
     /** The inputs contain the two-byte NAL headers, with no start code or size prefix. */
     fun record(vps: ByteArray, sps: ByteArray, pps: ByteArray): ByteArray {
@@ -22,7 +19,8 @@ internal object HevcConfig {
         // General profile/tier, compatibility flags, constraint flags and level.
         val profileTierLevel = ByteArray(12) { sequence.read(8).toByte() }
         // Require profile space 0 and profile_idc 1, preserving the tier bit.
-        require((profileTierLevel[0].toInt() and 0xdf) == 1) { "HEVC Main required" }
+        val profile = profileTierLevel[0].toInt() and 0xdf
+        require(profile in 1..2) { "HEVC Main or Main10 required" }
         val flags = IntArray(subLayers) { sequence.read(2) }
         if (subLayers > 0) require(sequence.read(2 * (8 - subLayers)) == 0)
         for (flag in flags) {
@@ -36,7 +34,8 @@ internal object HevcConfig {
         require(sequence.ue() == 1) { "HEVC 4:2:0 required" }
         require(sequence.ue() > 0 && sequence.ue() > 0) // width, height
         if (sequence.read(1) != 0) repeat(4) { sequence.ue() } // conformance window
-        require(sequence.ue() == 0 && sequence.ue() == 0) { "HEVC 8-bit required" }
+        val depth = sequence.ue()
+        require(sequence.ue() == depth && (depth == 0 || (profile == 2 && depth == 2)))
 
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { out ->
@@ -45,8 +44,8 @@ internal object HevcConfig {
             out.writeShort(0xf000) // no minimum spatial segmentation constraint
             out.writeByte(0xfc) // parallelism unknown
             out.writeByte(0xfd) // chromaFormat 1
-            out.writeByte(0xf8) // bitDepthLumaMinus8
-            out.writeByte(0xf8) // bitDepthChromaMinus8
+            out.writeByte(0xf8 or depth) // bitDepthLumaMinus8
+            out.writeByte(0xf8 or depth) // bitDepthChromaMinus8
             out.writeShort(0) // average frame rate unspecified
             out.writeByte(((subLayers + 1) shl 3) or (nested shl 2) or 3)
             out.writeByte(3)
@@ -65,7 +64,7 @@ internal object HevcConfig {
     fun includeBoundary(header: ByteArray, edge: ByteArray) {
         fun unsigned(i: Int) = header[i].toInt() and 255
         fun other(i: Int) = edge[i].toInt() and 255
-        require(header.size >= 23 && edge.size >= 23 && (unsigned(1) and 223) == (other(1) and 223))
+        require(header.size >= 23 && edge.size >= 23 && header[17] == edge[17] && (unsigned(1) and 223) == (other(1) and 223))
         header[1] = (unsigned(1) or other(1)).toByte()
         for (i in 2..11) header[i] = (unsigned(i) and other(i)).toByte()
         header[12] = maxOf(unsigned(12), other(12)).toByte()

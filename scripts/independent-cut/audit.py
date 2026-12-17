@@ -298,6 +298,14 @@ def main(results, fixtures):
     expected_decodes = Counter(Path(r["file"]).stem for r in rows if r["file"] and r["round"] == "1")
     if Counter(line.partition(" ")[0] for line in decoded) != expected_decodes:
         missing.append("Incomplete Android decoder report")
+    if any(not line.endswith("ok=true") for line in decoded if "-own-" in line):
+        missing.append("Android playback regression")
+    for case in CUTS:
+        if case == "hdr":
+            continue  # The non-aligned HDR cut must still be declined.
+        own = report["cases"].get(case, {}).get("own", {})
+        if own.get("noIssues") != 3 or own.get("ssimCount") != 3:
+            missing.append(f"{case}: incomplete or invalid platform exports {own.get('notes')}")
     report["androidDecode"] = decoded
     for line in decoded:
         print("PLAYBACK", line, flush=True)

@@ -16,6 +16,27 @@ internal object AvcBoundary {
     private const val YUV = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
     private const val EOS = MediaCodec.BUFFER_FLAG_END_OF_STREAM
 
+    // Baseline/CAVLC edges need some headroom over a High profile source.
+    // Use a resolution floor for quiet sources and a fixed budget for small clips.
+    internal fun edgeRate(width: Int, height: Int, hevc: Boolean, sourceBps: Int): Int {
+        require(width in 2..1920 && height in 2..1080)
+        val pixels = width.toLong() * height
+        val floor = pixels * (if (hevc) 5 else 6)
+        val ceiling = (pixels * 18).coerceIn(1_000_000L, 36_000_000L)
+        val estimate = if (sourceBps > 0) sourceBps.toLong() * (if (hevc) 9 else 10) / 4
+            else pixels * (if (hevc) 7 else 9)
+        return maxOf(floor, estimate).coerceIn(512_000L, ceiling).toInt()
+    }
+
+    private fun sourceRate(input: MediaFormat, path: String): Int {
+        val declared = input.getInteger(MediaFormat.KEY_BIT_RATE, 0)
+        if (declared > 0) return declared
+        val durationUs = input.getLong(MediaFormat.KEY_DURATION, 0L)
+        if (durationUs <= 0L) return 0
+        // A conservative upper estimate when only the whole file size is known.
+        return (java.io.File(path).length() * 8_000_000.0 / durationUs).toInt()
+    }
+
     /** Presentation-ordered Annex B access units starting with parameter sets and an IDR (or HEVC CRA). */
     fun encode(path: String, startUs: Long, endUs: Long, hevc: Boolean = false): List<Frame> {
         require(startUs >= 0 && endUs > startUs && endUs - startUs <= 5_000_000L)
@@ -48,7 +69,7 @@ internal object AvcBoundary {
             input.setInteger(MediaFormat.KEY_COLOR_FORMAT, YUV)
             val output = MediaFormat.createVideoFormat(mime, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, YUV)
-                setInteger(MediaFormat.KEY_BIT_RATE, (width * height * 24).coerceIn(8_000_000, 36_000_000))
+                setInteger(MediaFormat.KEY_BIT_RATE, edgeRate(width, height, hevc, sourceRate(input, path)))
                 setInteger(MediaFormat.KEY_FRAME_RATE, 30)
                 // The AVC splice writer rewrites slice IDs and requires CAVLC.
                 setInteger(MediaFormat.KEY_PROFILE, if (hevc) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
@@ -212,6 +233,12 @@ internal object AvcBoundary {
             val to = dst.buffer.duplicate()
             val srcStart = from.position() + crop.top / div * src.rowStride + crop.left / div * src.pixelStride
             val dstStart = to.position()
+            if (src.pixelStride == 1 && dst.pixelStride == 1 && src.rowStride == cols && dst.rowStride == cols) {
+                // A tightly packed plane needs one bulk copy, including the 1080p luma plane.
+                from.limit(srcStart + cols * (height / div)).position(srcStart)
+                to.put(from)
+                continue
+            }
             for (row in 0 until height / div) {
                 val a = srcStart + row * src.rowStride
                 val b = dstStart + row * dst.rowStride

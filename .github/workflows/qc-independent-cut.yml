@@ -88,10 +88,13 @@ jobs:
           disable-animations: true
           script: >-
             gradle --no-daemon :app:connectedDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.media.PreservationTest,com.hebi.quickcut.media.GopPlanTest,com.hebi.quickcut.media.CompareExports
+            -Pandroid.testInstrumentationRunnerArguments.class=com.hebi.quickcut.media.AvcColorTest,com.hebi.quickcut.media.AacTimelineTest,com.hebi.quickcut.media.PreservationTest,com.hebi.quickcut.media.GopPlanTest,com.hebi.quickcut.media.CompareExports
       - name: Audit all paired outputs and edit boundaries
         if: always()
         run: python3 scripts/independent-cut/audit.py app/build/outputs/connected_android_test_additional_output app/src/androidTest/assets
+      - name: Verify 10-bit signals, mastering data, long output and stereo tail
+        if: always()
+        run: python3 scripts/independent-cut/preserve.py app/build/outputs/connected_android_test_additional_output app/src/androidTest/assets
       - uses: actions/upload-artifact@v4
         if: always()
         with:

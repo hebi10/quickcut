@@ -10,10 +10,13 @@ import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
-/** Standalone, non-shipping prototype for the bounded comparison fixtures. */
+/** Closed IDR groups, 30 fps, private destinations only. Reject uncertain timestamps. */
 internal object IndependentCut {
-    private data class UnitData(val index: Int, val sync: Boolean, val nals: List<ByteArray>)
+    private const val MAX_FRAMES = 108_000
+    private const val MAX_PACKET = 2 shl 20
     private fun ByteArray.type() = first().toInt() and 31
     private fun ByteArray.hevcType(): Int {
         require(size >= 2 && (this[0].toInt() and 129) == 0 && this[1].toInt() in 1..7)
@@ -21,7 +24,7 @@ internal object IndependentCut {
     }
 
     private fun frameAt(us: Long): Int {
-        require(us in 0..10_000_000L)
+        require(us in 0..3_600_000_000L)
         val index = ((us * 30 + 500_000) / 1_000_000).toInt()
         require(abs(us * 30 - index * 1_000_000L) <= 60) { "Not frame-aligned: $us" }
         return index
@@ -102,75 +105,196 @@ internal object IndependentCut {
         return escaped.copyOf(used)
     }
 
-    suspend fun write(source: File, ranges: List<LongRange>, mute: Boolean, destination: File): String = coroutineScope {
-        require(!destination.exists() && ranges.size in 1..16)
+    private class Index(
+        val track: Int, val hevc: Boolean, val width: Int, val height: Int, val copyOnly: Boolean,
+        val sets: List<ByteArray>, val header: ByteArray?, starts: List<Int>,
+    ) {
+        val plan = GopPlan(starts)
+    }
+
+    private fun readSample(extractor: MediaExtractor, buffer: ByteBuffer): List<ByteArray> {
+        check(extractor.sampleFlags and (MediaExtractor.SAMPLE_FLAG_ENCRYPTED or
+            MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) == 0)
+        require(extractor.sampleSize in 1..buffer.capacity().toLong())
+        buffer.clear()
+        val size = extractor.readSampleData(buffer, 0)
+        require(size in 1..buffer.capacity())
+        return units(buffer.array().copyOf(size))
+    }
+
+    private suspend fun index(source: File): Index {
         val extractor = MediaExtractor()
-        val frames = mutableListOf<UnitData>()
-        val sps = mutableListOf<ByteArray>()
-        val pps = mutableListOf<ByteArray>()
-        val hevc: Boolean
-        var hevcSets = emptyList<ByteArray>()
-        var hevcConfig: ByteArray? = null
-        val width: Int
-        val height: Int
         try {
             extractor.setDataSource(source.path)
+            require(extractor.trackCount in 1..2)
             val track = (0 until extractor.trackCount).single {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
             }
+            if (extractor.trackCount == 2) {
+                require(extractor.getTrackFormat(1 - track).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true)
+            }
             val format = extractor.getTrackFormat(track)
-            hevc = when (format.getString(MediaFormat.KEY_MIME)) {
+            val hevc = when (format.getString(MediaFormat.KEY_MIME)) {
                 MediaFormat.MIMETYPE_VIDEO_AVC -> false
                 MediaFormat.MIMETYPE_VIDEO_HEVC -> true
                 else -> throw UnsupportedOperationException("AVC or HEVC only")
             }
             val transfer = format.getInteger(MediaFormat.KEY_COLOR_TRANSFER, 0)
-            if (format.containsKey(MediaFormat.KEY_HDR_STATIC_INFO) ||
-                transfer == MediaFormat.COLOR_TRANSFER_ST2084 || transfer == MediaFormat.COLOR_TRANSFER_HLG) {
-                throw UnsupportedOperationException("HDR must retain transfer and static metadata")
-            }
-            width = format.getInteger(MediaFormat.KEY_WIDTH)
-            height = format.getInteger(MediaFormat.KEY_HEIGHT)
+            val hdr = format.containsKey(MediaFormat.KEY_HDR_STATIC_INFO) ||
+                transfer == MediaFormat.COLOR_TRANSFER_ST2084 || transfer == MediaFormat.COLOR_TRANSFER_HLG
             require(format.getInteger(MediaFormat.KEY_ROTATION, 0) == 0)
+            require(!format.containsKey(MediaFormat.KEY_HDR10_PLUS_INFO))
+            val width = format.getInteger(MediaFormat.KEY_WIDTH)
+            val height = format.getInteger(MediaFormat.KEY_HEIGHT)
+            require(width in 1..4096 && height in 1..4096)
             fun config(key: String): List<ByteArray> {
                 val buf = checkNotNull(format.getByteBuffer(key)).duplicate()
                 return units(ByteArray(buf.remaining()).also { buf.get(it) })
             }
+            val sets: List<ByteArray>
+            var header: ByteArray? = null
             if (hevc) {
                 val csd = config("csd-0")
-                hevcSets = (32..34).map { type -> csd.single { it.hevcType() == type } }
-                hevcConfig = HevcConfig.record(hevcSets[0], hevcSets[1], hevcSets[2])
+                sets = (32..34).map { type -> csd.single { it.hevcType() == type } }
+                header = HevcConfig.record(sets[0], sets[1], sets[2])
+                if (hdr) require(header[17].toInt() and 7 == 2)
             } else {
-                sps.add(config("csd-0").single()); pps.add(config("csd-1").single())
-                require(sps[0].type() == 7 && sps[0][4].toInt() and 128 != 0)
-                require(pps[0].type() == 8 && pps[0][1].toInt() and 192 == 192)
+                require(!hdr)
+                sets = listOf(config("csd-0").single(), config("csd-1").single())
+                require(sets[0].type() == 7 && sets[0][4].toInt() and 128 != 0)
+                require(sets[1].type() == 8 && sets[1][1].toInt() and 192 == 192)
+                require((sets[0][1].toInt() and 255) in setOf(66, 77, 100))
             }
+            val copyOnly = hdr || (header != null && (header[1].toInt() and 31) != 1)
             extractor.selectTrack(track)
-            val buffer = ByteBuffer.allocate(2 shl 20)
-            while (extractor.sampleTime >= 0) {
-                check(frames.size < 300)
-                buffer.clear()
-                val size = extractor.readSampleData(buffer, 0)
-                require(size > 0)
-                val nals = units(buffer.array().copyOf(size))
-                val sync = if (hevc) nals.any { it.hevcType() in 19..20 } else nals.any { it.type() == 5 }
-                require(sync == (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0))
-                frames.add(UnitData(frameAt(extractor.sampleTime), sync, nals))
+            val buffer = ByteBuffer.allocate(MAX_PACKET)
+            val starts = mutableListOf<Int>()
+            val seen = java.util.BitSet()
+            var count = 0
+            var max = -1
+            while (extractor.sampleTrackIndex == track) {
+                require(count < MAX_FRAMES)
+                if (count % 64 == 0) currentCoroutineContext().ensureActive()
+                val index = frameAt(extractor.sampleTime)
+                require(!seen[index])
+                seen.set(index)
+                if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+                    require(index == count && max == count - 1)
+                    val nals = readSample(extractor, buffer)
+                    require(if (hevc) nals.any { it.hevcType() in 19..20 } else nals.any { it.type() == 5 })
+                    starts.add(count)
+                }
+                require(starts.isNotEmpty() && index >= starts.last())
+                max = maxOf(index, max)
+                count++
                 extractor.advance()
             }
+            require(count > 0 && max == count - 1)
+            require(abs(format.getLong(MediaFormat.KEY_DURATION) * 30 - count * 1_000_000L) < 30_000L)
+            return Index(track, hevc, width, height, copyOnly, sets, header, starts + count)
         } finally {
             extractor.release()
         }
-        require(frames.map { it.index }.sorted() == (0 until 300).toList())
-        val starts = frames.indices.filter { frames[it].sync } + frames.size
-        require(starts.first() == 0)
-        for ((a, b) in starts.zipWithNext()) {
-            require(frames[a].index == a && (a until b).all { frames[it].index in a until b })
+    }
+
+    suspend fun recommend(source: File, ranges: List<LongRange>): List<Pair<Long, Long>>? {
+        val info = index(source)
+        val frames = ranges.map { frameAt(it.first) until frameAt(it.last + 1) }
+        return info.plan.recommend(frames)?.map {
+            ((it.first * 1_000_000L + 15) / 30) to (((it.last + 1) * 1_000_000L + 15) / 30)
         }
-        val plan = GopPlan(starts)
-        val output = mutableListOf<TrialMp4.Picture>()
-        var copied = 0
-        fun emit(index: Int, nals: List<ByteArray>, edge: Boolean) {
+    }
+
+    suspend fun write(
+        source: File, ranges: List<LongRange>, mute: Boolean, destination: File, copyVideoOnly: Boolean = false,
+    ): String {
+        val result = export(source, ranges, mute, destination, copyVideoOnly)
+        return "own-copy-${result.copied}-encode-${result.encoded}"
+    }
+
+    class HdrBoundaryException : UnsupportedOperationException("Main10 requires intact GOPs")
+
+    data class Result(val copied: Int, val encoded: Int, val audioCopied: Boolean)
+
+    suspend fun export(
+        source: File, ranges: List<LongRange>, mute: Boolean, destination: File, copyVideoOnly: Boolean,
+    ): Result = coroutineScope {
+        require(!destination.exists() && ranges.size in 1..256)
+        val info = index(source)
+        var selectionSize = 0L
+        val segments = ranges.map {
+            require(!it.isEmpty())
+            val start = frameAt(it.first)
+            val end = frameAt(it.last + 1)
+            selectionSize += end - start
+            require(selectionSize <= MAX_FRAMES)
+            info.plan.segments(start, end)
+        }
+        if ((copyVideoOnly || info.copyOnly) && segments.any { parts -> parts.any { !it.copy } }) {
+            if (info.copyOnly) throw HdrBoundaryException()
+            throw UnsupportedOperationException("Copy-only selection requires intact GOPs")
+        }
+        val audio = if (mute) null else async(Dispatchers.IO) { AacTimeline.prepare(source.path, ranges) }
+        val reader = MediaExtractor()
+        try {
+            reader.setDataSource(source.path)
+            reader.selectTrack(info.track)
+            TrialMp4.Sink.open(destination, info.hevc).use { output ->
+                val sets = Parameters(info)
+                val buffer = ByteBuffer.allocate(MAX_PACKET)
+                var copied = 0
+                var cursor = 0
+                for (parts in segments) {
+                    val offset = output.size - parts.first().left
+                    for ((left, right, copy) in parts) {
+                        ensureActive()
+                        if (copy) {
+                            if (cursor != left) {
+                                reader.seekTo(left * 1_000_000L / 30, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                                cursor = left
+                            }
+                            require(frameAt(reader.sampleTime) == left)
+                            val seen = java.util.BitSet()
+                            while (cursor < right) {
+                                if (cursor % 32 == 0) ensureActive()
+                                val frame = frameAt(reader.sampleTime)
+                                require(frame in left until right && !seen[frame - left])
+                                seen.set(frame - left)
+                                val nals = readSample(reader, buffer)
+                                sets.emit(output, offset + frame, nals, false)
+                                reader.advance()
+                                cursor++
+                            }
+                            copied += right - left
+                        } else {
+                            val edge = AvcBoundary.encode(source.path, left * 1_000_000L / 30,
+                                right * 1_000_000L / 30, info.hevc)
+                            require(edge.size == right - left) { "Missing frames at $left: ${edge.size}" }
+                            for ((i, frame) in edge.withIndex()) {
+                                require(frameAt(frame.ptsUs) == left + i)
+                                sets.emit(output, offset + left + i, units(frame.data), true)
+                            }
+                            if (!info.hevc) require(sets.sps.size == 2 && sets.pps.size == 2)
+                        }
+                    }
+                }
+                val sound = audio?.await()
+                ensureActive()
+                output.finish(info.width, info.height, sets.sps, sets.pps, sound, info.header)
+                Result(copied, output.size - copied, sound?.copied == true)
+            }
+        } finally {
+            reader.release()
+        }
+    }
+
+    private class Parameters(private val info: Index) {
+        val sps = mutableListOf(info.sets[0])
+        val pps = mutableListOf(info.sets[1])
+        private val hevcSets = info.sets
+        private val hevcConfig = info.header
+        private val hevc = info.hevc
+        fun emit(output: TrialMp4.Sink, index: Int, nals: List<ByteArray>, edge: Boolean) {
             val packet = ByteArrayOutputStream()
             val writer = DataOutputStream(packet)
             if (hevc) {
@@ -185,54 +309,37 @@ internal object IndependentCut {
                 if (sync && edge) {
                     HevcConfig.includeBoundary(checkNotNull(hevcConfig), HevcConfig.record(sets[0], sets[1], sets[2]))
                 }
-                val slices = nals.filter { it.hevcType() < 32 }
-                require(slices.isNotEmpty())
+                if (!edge) {
+                    for (n in nals) if (n.hevcType() in 32..34) {
+                        require(n.contentEquals(hevcSets[n.hevcType() - 32]))
+                    }
+                }
+                // Copy prefix/suffix SEI, including mastering display and content light levels.
+                val slices = nals.filter { it.hevcType() < 32 || it.hevcType() in 39..40 }
+                require(slices.any { it.hevcType() < 32 })
                 for (part in sets + slices) {
                     writer.writeInt(part.size); writer.write(part)
                 }
-                output.add(TrialMp4.Picture(index, sync, packet.toByteArray()))
+                output.add(index, sync, packet.toByteArray())
                 return
             }
             for (nal in nals) {
                 val type = nal.type()
                 if (edge && (type == 7 || type == 8)) {
                     val table = if (type == 7) sps else pps
-                    val entry = relocate(nal)
+                    val entry = relocate(if (type == 7) AvcColor.matchSource(sps[0], nal) else nal)
                     if (table.size == 1) table.add(entry) else check(table[1].contentEquals(entry))
                     continue
+                }
+                if (!edge && (type == 7 || type == 8)) {
+                    require(nal.contentEquals(info.sets[type - 7]))
                 }
                 if (type != 1 && type != 5) continue
                 val bytes = if (edge) relocate(nal) else nal
                 writer.writeInt(bytes.size); writer.write(bytes)
             }
             require(packet.size() > 0)
-            output.add(TrialMp4.Picture(index, nals.any { it.type() == 5 }, packet.toByteArray()))
+            output.add(index, nals.any { it.type() == 5 }, packet.toByteArray())
         }
-        // A separate extractor and codec can prepare audio while video edges encode.
-        // Structured concurrency joins both branches before releasing the source.
-        val audio = if (mute) null else async(Dispatchers.IO) { AacTimeline.prepare(source.path, ranges) }
-        for (range in ranges) {
-            val start = frameAt(range.first)
-            val end = frameAt(range.last + 1)
-            val offset = output.size - start
-            require(start < end)
-            for ((left, right, copy) in plan.segments(start, end)) {
-                if (copy) {
-                    for (i in left until right) emit(offset + frames[i].index, frames[i].nals, false)
-                    copied += right - left
-                } else {
-                    val edge = AvcBoundary.encode(source.path, left * 1_000_000L / 30, right * 1_000_000L / 30, hevc)
-                    require(edge.size == right - left) { "Missing frames at $left: ${edge.size}" }
-                    for ((i, frame) in edge.withIndex()) {
-                        require(frameAt(frame.ptsUs) == left + i)
-                        emit(offset + left + i, units(frame.data), true)
-                    }
-                    if (!hevc) require(sps.size == 2 && pps.size == 2)
-                }
-            }
-        }
-        val sound = audio?.await()
-        TrialMp4.writeFile(destination, width, height, sps, pps, output, sound, hevcConfig)
-        "own-copy-$copied-encode-${output.size - copied}"
     }
 }

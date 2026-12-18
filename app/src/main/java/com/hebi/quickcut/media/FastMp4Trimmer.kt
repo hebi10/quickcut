@@ -294,6 +294,10 @@ internal object FastMp4Trimmer {
         var closedFenceReached = false
         val videoFormat = extractor.getTrackFormat(plan.videoTrack)
         var latestVideoUs = -1L
+        val joinClock = if (joining && plan.audioTrack != null)
+            JoinAudioClock(extractor.getTrackFormat(plan.audioTrack).getInteger(MediaFormat.KEY_SAMPLE_RATE))
+        else null
+        val firstPacket = joinClock?.nearestPacket(offsetUs) ?: 0L
 
         while (true) {
             if (sampleNumber++ % 64 == 0) currentCoroutineContext().ensureActive()
@@ -393,7 +397,9 @@ internal object FastMp4Trimmer {
             ) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
             val localUs = timeUs - plan.startUs
             if (joining) {
-                if (timeUs >= plan.endUs || (!isVideo && audioSamples == 0 && localUs > 24_000L)) {
+                if (timeUs >= plan.endUs || (!isVideo &&
+                        ((audioSamples == 0 && localUs != 0L) ||
+                            joinClock?.matches(firstPacket + audioSamples, offsetUs + localUs) != true))) {
                     throw FastTrimUnavailableException("Incompatible track offset at join")
                 }
                 if (isVideo) latestVideoUs = maxOf(latestVideoUs, timeUs)
@@ -426,7 +432,7 @@ internal object FastMp4Trimmer {
             throw FastTrimUnavailableException("Output is missing a required track")
         }
         if (joining && (plan.endUs - latestVideoUs !in 1L..100_000L ||
-                (plan.audioTrack != null && plan.endUs - lastAudioTimeUs !in 1L..25_000L))) {
+                joinClock?.matches(firstPacket + audioSamples, offsetUs + plan.endUs) == false)) {
             throw FastTrimUnavailableException("Track duration does not cover join")
         }
         return videoSamples

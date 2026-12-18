@@ -45,6 +45,22 @@ def frames(path):
                           "-show_frames", "-of", "json", path))["frames"]
 
 
+def aac_packets(path, count):
+    info = json.loads(run("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_packets",
+                          "-show_entries", "stream=codec_name,sample_rate,time_base:packet=pts,data_hash",
+                          "-show_data_hash", "sha256", "-of", "json", path))
+    stream, = info["streams"]
+    assert (stream["codec_name"], int(stream["sample_rate"])) == ("aac", 48000), path
+    numerator, denominator = map(int, stream["time_base"].split("/"))
+    packets = info["packets"]
+    assert len(packets) == count, (path, len(packets), count)
+    for i, packet in enumerate(packets):
+        # At most one PCM sample of rounding, including the 8-second splice.
+        error = packet["pts"] * numerator * 48000 - i * 1024 * denominator
+        assert abs(error) <= denominator, (path, i, packet)
+    return [packet["data_hash"] for packet in packets]
+
+
 def signal(frame):
     return ([frame[key] for key in ("pix_fmt", "color_range", "color_space", "color_primaries", "color_transfer")],
             [side for side in frame.get("side_data_list", [])
@@ -87,12 +103,15 @@ if __name__ == "__main__":
     outputs = Path("app/build/outputs")
     verify_reports(outputs / "androidTest-results/connected")
     joined, = (outputs / "connected_android_test_additional_output").rglob("joined.mp4")
-    sources = [Path("app/src/androidTest/assets/quickcut_" + name + ".mp4") for name in ("keyframes", "second")]
+    sources = [Path("app/src/androidTest/assets/quickcut_" + name + ".mp4") for name in ("join_a", "join_b")]
     assert hashes(joined) == hashes(sources[0]) + hashes(sources[1])
     decoded = frames(joined)
     assert len(decoded) == 480
     assert all(abs(float(f["best_effort_timestamp_time"]) - i / 30) < .001 for i, f in enumerate(decoded))
+    first_audio, second_audio = [aac_packets(source, 375) for source in sources]
+    assert first_audio != second_audio
+    assert aac_packets(joined, 750) == first_audio + second_audio
     run("ffmpeg", "-v", "error", "-xerror", "-i", joined, "-map", "0:a:0", "-f", "null", "-")
-    print("Verified 480 joined frames, order, presentation times and audio decoding")
+    print("Verified 480 joined frames and 750 AAC packet hashes, order, timestamps and audio decoding")
     for name in ("avc", "pq", "hlg", "rotated"):
         verify_cut(outputs / "connected_android_test_additional_output", name)

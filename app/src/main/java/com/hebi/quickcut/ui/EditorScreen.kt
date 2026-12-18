@@ -55,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -86,6 +85,7 @@ import com.hebi.quickcut.R
 import com.hebi.quickcut.editor.EditTimeline
 import com.hebi.quickcut.editor.EditorViewModel
 import com.hebi.quickcut.editor.TrimInput
+import com.hebi.quickcut.editor.TrimInputEdge
 import com.hebi.quickcut.editor.TrimInput.secondsText
 import com.hebi.quickcut.editor.VideoClip
 import com.hebi.quickcut.editor.formatTime
@@ -165,29 +165,14 @@ fun EditorScreen(
         trimStartText = start
         trimEndText = end
     }
-    // As with one slider drag, all keystrokes in a field share the original layers,
-    // fades and undo checkpoint, even when an intermediate time is a valid trim.
-    var timeEntryStart by remember(model) { mutableStateOf<EditTimeline?>(null) }
-    fun beginTimeEntry() {
-        if (timeEntryStart == null) {
-            timeEntryStart = model.timeline
-            model.beginTrim()
-        }
-    }
-    fun finishTimeEntry() {
-        if (timeEntryStart != null) {
-            timeEntryStart = null
-            model.finishTrim()
-        }
-    }
+    // Rotation can dispose the field and revoke focus without completing the edit.
+    // The retained editor owns the checkpoint until Done, another edge, or a tool action.
+    fun finishTimeEntry() = model.finishTimeEntry()
     fun beginHandleTrim() {
         finishTimeEntry()
         model.beginTrim()
     }
-    DisposableEffect(model) {
-        onDispose { finishTimeEntry() }
-    }
-    val timeEntryChanged = timeEntryStart?.let { it != model.timeline } == true
+    val timeEntryChanged = model.timeEntryChanged
     val preview = remember(player, model) {
         EditorPreviewCoordinator(
             object : EditorPreviewPlayback {
@@ -439,7 +424,7 @@ fun EditorScreen(
                         TrimEditor(
                             selectedClip, trimStartText, trimEndText, onTrimDraftChange,
                             model::trimSelected, ::beginHandleTrim, model::finishTrim,
-                            ::beginTimeEntry, ::finishTimeEntry, model::setTrimInputValidity,
+                            model::beginTimeEntry, ::finishTimeEntry, model::setTrimInputValidity,
                             onSnap = { clip, start, end ->
                                 finishTimeEntry()
                                 model.snapTrim(clip, start, end)
@@ -892,7 +877,7 @@ private fun TrimEditor(
     onTrim: (Long, Long) -> Unit,
     onBeginTrim: () -> Unit,
     onEndTrim: () -> Unit,
-    onBeginTimeEntry: () -> Unit,
+    onBeginTimeEntry: (TrimInputEdge) -> Unit,
     onEndTimeEntry: () -> Unit,
     onValidityChange: (Boolean) -> Unit,
     onSnap: (VideoClip, Long, Long) -> Boolean,
@@ -900,11 +885,11 @@ private fun TrimEditor(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalCutPalette.current
-    fun inputRange(start: String, end: String) {
+    fun inputRange(start: String, end: String, edge: TrimInputEdge) {
         val range = TrimInput.selectedRange(start, end, clip.sourceDurationMs)
         onValidityChange(range != null)
         if (range == null) return
-        onBeginTimeEntry()
+        onBeginTimeEntry(edge)
         onTrim(range.startMs, range.endMs)
     }
     val valid = TrimInput.selectedRange(startText, endText, clip.sourceDurationMs) != null
@@ -953,11 +938,11 @@ private fun TrimEditor(
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val changeStart: (String) -> Unit = {
                 onDraftChange(it, endText)
-                inputRange(it, endText)
+                inputRange(it, endText, TrimInputEdge.START)
             }
             val changeEnd: (String) -> Unit = {
                 onDraftChange(startText, it)
-                inputRange(startText, it)
+                inputRange(startText, it, TrimInputEdge.END)
             }
             if (maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.5f) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -992,7 +977,6 @@ private fun TrimTimeField(
     onDone: () -> Unit,
     modifier: Modifier,
 ) {
-    var wasFocused by remember { mutableStateOf(false) }
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -1005,10 +989,7 @@ private fun TrimTimeField(
         }),
         singleLine = true,
         shape = CutShape,
-        modifier = modifier.onFocusChanged {
-            if (wasFocused && !it.isFocused) onDone()
-            wasFocused = it.isFocused
-        },
+        modifier = modifier,
     )
 }
 

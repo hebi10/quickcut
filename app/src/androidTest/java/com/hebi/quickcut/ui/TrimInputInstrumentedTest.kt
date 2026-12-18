@@ -38,6 +38,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -403,6 +404,7 @@ class TrimInputInstrumentedTest {
             model.timeline.clips.single().sourceDurationMs, model.timeline.totalDurationMs)
     }
 
+    @kotlin.OptIn(ExperimentalTestApi::class)
     @Test
     fun invalidDetailedTimeDisablesTheHeaderSaveEntryPoint() {
         val caption = TextLayer(1L, "제목", 1_300L, 1_700L)
@@ -414,7 +416,8 @@ class TrimInputInstrumentedTest {
             model.applyAudioAdjustment(id, audio)
         }
         val initial = model.timeline
-        showApp()
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent { QuickCutTheme { QuickCutApp(model, batchModel) } }
         composeRule.onNodeWithText("편집 내용 저장").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("MP4 영상 파일은 생성하지 않습니다.", substring = true)
             .assertIsDisplayed()
@@ -422,10 +425,14 @@ class TrimInputInstrumentedTest {
         composeRule.onNodeWithText("취소", substring = false).performClick()
         composeRule.onNodeWithText("자르기").performClick()
         // Entering 1.9 seconds passes through a valid but much narrower 1-second preview.
-        val end = composeRule.onAllNodes(hasSetTextAction())[1]
-        end.performTextReplacement("1")
-        composeRule.runOnIdle { assertEquals(1_000L, model.timeline.totalDurationMs) }
-        end.performTextReplacement("1.9")
+        composeRule.onAllNodes(hasSetTextAction())[1].performTextReplacement("1")
+        composeRule.runOnIdle {
+            assertEquals(1_000L, model.timeline.totalDurationMs)
+            model.saveSessionOnStop()
+            assertEquals(initial, store.load()?.timeline)
+        }
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onAllNodes(hasSetTextAction())[1].performTextReplacement("1.9")
         composeRule.runOnIdle {
             val clip = model.timeline.clips.single()
             assertEquals(1_900L, clip.endMs)

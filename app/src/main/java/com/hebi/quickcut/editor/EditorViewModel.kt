@@ -48,6 +48,8 @@ enum class QuickCutPage {
     PICKER, IMPORTING, EDITOR, EXPORTING, COMPLETED,
 }
 
+internal enum class TrimInputEdge { START, END }
+
 internal sealed interface PickerOpenRequest {
     class Project(val id: String) : PickerOpenRequest
     class Videos(val uris: List<Uri>, val quickDefaults: QuickTrimSettings? = null) : PickerOpenRequest
@@ -222,6 +224,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         projectId = activeProjectId,
     )
 
+    // A valid prefix of a time (e.g. 1 while typing 1.9) is only a preview.
+    // Until the edit is committed, recovery must retain the original captions and fades.
+    private fun recoverySnapshot(): EditorSessionSnapshot {
+        val baseline = activeTrim?.takeIf { timeEntryEdge != null } ?: return snapshotSession()
+        return EditorSessionSnapshot(baseline.timeline, baseline.selectedId, baseline.playPositionMs,
+            quickMode, activeProjectId)
+    }
+
     private fun markSessionWriteFailure(error: Throwable) {
         if (error is EditorSessionReadException) {
             unreadableSession = true
@@ -239,7 +249,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 .onFailure(::markSessionWriteFailure)
             return
         }
-        val snapshot = snapshotSession()
+        val snapshot = recoverySnapshot()
         sessionSaveJob = viewModelScope.launch {
             delay(300L)
             runCatching { sessionStore.save(snapshot) }.onSuccess { hasRestorableSession = true }
@@ -251,7 +261,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (page != QuickCutPage.EDITOR || timeline.isEmpty || isRecoveringExport ||
             hasUnresolvedExport || unreadableSession) return
         sessionSaveJob?.cancel()
-        runCatching { sessionStore.save(snapshotSession()) }.onSuccess { hasRestorableSession = true }
+        runCatching { sessionStore.save(recoverySnapshot()) }.onSuccess { hasRestorableSession = true }
             .onFailure(::markSessionWriteFailure)
     }
 
@@ -508,7 +518,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var exportJob: Job? = null
     private var activeExportRecord: SingleExportSnapshot? = null
     private val history = EditHistory()
+    private var timeEntryEdge by mutableStateOf<TrimInputEdge?>(null)
     private var activeTrim: EditCheckpoint? = null
+        set(value) {
+            field = value
+            if (value == null) timeEntryEdge = null
+        }
+    internal val timeEntryChanged: Boolean
+        get() = timeEntryEdge != null && activeTrim?.timeline != timeline
 
     var canUndo by mutableStateOf(false)
         private set
@@ -622,6 +639,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun beginTrim() {
         if (activeTrim == null && page == QuickCutPage.EDITOR) activeTrim = checkpoint()
+    }
+
+    internal fun beginTimeEntry(edge: TrimInputEdge) {
+        if (timeEntryEdge == edge) return
+        finishTimeEntry()
+        beginTrim()
+        if (activeTrim != null) timeEntryEdge = edge
+    }
+
+    internal fun finishTimeEntry() {
+        if (timeEntryEdge != null) finishTrim()
     }
 
     fun finishTrim() {

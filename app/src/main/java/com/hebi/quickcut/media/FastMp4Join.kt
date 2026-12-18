@@ -44,11 +44,43 @@ internal object FastMp4Join {
             MediaFormat.KEY_FRAME_RATE, MediaFormat.KEY_PROFILE, MediaFormat.KEY_LEVEL)
         val rateAndChannels = audio?.let {
             require(it.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC)
-            require(it.getInteger("encoder-delay", 0) == 0 && it.getInteger("encoder-padding", 0) == 0)
-            listOf(it.getInteger(MediaFormat.KEY_SAMPLE_RATE), it.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+            require(it.getInteger(MediaFormat.KEY_ENCODER_DELAY, 0) == 0 &&
+                it.getInteger(MediaFormat.KEY_ENCODER_PADDING, 0) == 0)
+            val rate = it.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            val channels = it.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val config = checkNotNull(header(it, "csd-0"))
+            require(config.remaining() in 2..64 && channels in 1..2 && rate in listOf(44_100, 48_000))
+            val asc = config.short.toInt() and 0xffff
+            require(asc ushr 11 == 2 && (asc ushr 7 and 15) == (if (rate == 48_000) 3 else 4))
+            require((asc ushr 3 and 15) == channels && (asc and 7) == 0)
+            listOf(rate, channels)
         }
         return Tracks(spec.map { video.getInteger(it, -1) }, mime, headers, rateAndChannels,
             audio?.let { checkNotNull(header(it, "csd-0")) })
+    }
+
+    /** Reject delayed starts, incomplete tails and accumulated rounding during planning too. */
+    private fun checkBounds(reader: MediaExtractor, plan: FastMp4Trimmer.Plan, offset: Long, spec: Tracks) {
+        val duration = reader.getTrackFormat(plan.videoTrack).getLong(MediaFormat.KEY_DURATION)
+        require(kotlin.math.abs(duration - plan.endUs) <= 1_000L)
+        val track = plan.audioTrack ?: return
+        val clock = JoinAudioClock(checkNotNull(spec.audio).first())
+        val end = offset + plan.endUs
+        val packets = clock.nearestPacket(end)
+        require(clock.matches(packets, end))
+        reader.selectTrack(track)
+        reader.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        require(reader.sampleTrackIndex == track && reader.sampleTime == 0L)
+        reader.seekTo((plan.endUs - 80_000L).coerceAtLeast(0), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        var last = -1L
+        var n = 0
+        while (reader.sampleTrackIndex == track) {
+            require(++n <= 8)
+            last = reader.sampleTime
+            if (!reader.advance()) break
+        }
+        require(last >= 0 && clock.matches(packets - 1, offset + last))
+        reader.unselectTrack(track)
     }
 
     private suspend fun inspect(context: Context, timeline: EditTimeline, output: File?,
@@ -74,11 +106,15 @@ internal object FastMp4Join {
                     reader.setDataSource(context, plan.source, null)
                     val spec = tracks(reader, plan)
                     if (reference == null) reference = spec else if (reference != spec) return@withContext null
+                    checkBounds(reader, plan, offset, spec)
                     reader.selectTrack(plan.videoTrack)
                     reader.seekTo(0L, MediaExtractor.SEEK_TO_NEXT_SYNC)
                     require(reader.sampleTime == 0L &&
                         FastMp4Trimmer.isClosedSyncSample(reader, reader.getTrackFormat(plan.videoTrack)))
-                    if (output == null) continue
+                    if (output == null) {
+                        offset += clip.durationUs
+                        continue
+                    }
                     val writer = muxer ?: MediaMuxer(output.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also {
                         muxer = it
                         videoOut = it.addTrack(reader.getTrackFormat(plan.videoTrack))

@@ -103,7 +103,7 @@ class CutIntegrationTest {
     @Test fun hlgPrefix() = prefix("hlg")
 
     @Test fun wholeFilesJoinWithoutEncoding(): Unit = runBlocking {
-        val files = listOf(source("keyframes"), source("second"))
+        val files = listOf(source("join_a"), source("join_b"))
         val original = files.map { it.readBytes() }
         val timeline = EditTimeline(files.mapIndexed { i, input ->
             VideoClip(i + 1L, Uri.fromFile(input).toString(), 8000L, hasAudio = true)
@@ -126,6 +126,12 @@ class CutIntegrationTest {
         val incompatible = timeline.copy(clips = listOf(timeline.clips.first(),
             timeline.clips.last().copy(uri = Uri.fromFile(source("rotated")).toString())))
         assertFalse(ExportPlanner.analyze(context, incompatible, SaveDateMode.CURRENT).fastAvailable)
+        // Same AVC packets as join_b, but the original AAC is 44.1 kHz instead of 48 kHz.
+        val mixedRate = timeline.copy(clips = listOf(timeline.clips.first(),
+            timeline.clips.last().copy(uri = Uri.fromFile(source("second")).toString())))
+        assertFalse(ExportPlanner.analyze(context, mixedRate, SaveDateMode.CURRENT).fastAvailable)
+        val mixedMute = timeline.copy(clips = listOf(timeline.clips.first(), timeline.clips.last().copy(muted = true)))
+        assertFalse(ExportPlanner.analyze(context, mixedMute, SaveDateMode.CURRENT).fastAvailable)
         assertFalse(ExportPlanner.analyze(context, timeline.copy(clips = listOf(
             timeline.clips.first().copy(startMs = 500L), timeline.clips.last())), SaveDateMode.CURRENT).fastAvailable)
     }

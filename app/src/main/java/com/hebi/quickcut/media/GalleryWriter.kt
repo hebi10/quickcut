@@ -223,8 +223,9 @@ class GalleryWriter(private val context: Context) {
                     currentCoroutineContext().ensureActive()
                     val created = createPendingUri(outputBaseName)
                     pendingUri = created
-                    // The journal must succeed before any bytes are written.
-                    runCallback { onOutputCreated(created) }
+                    // A cancellation during insert must not lose the only recovery
+                    // handle if MediaStore also fails to remove this pending row.
+                    withContext(NonCancellable) { runCallback { onOutputCreated(created) } }
                     currentCoroutineContext().ensureActive()
                     created
                 }

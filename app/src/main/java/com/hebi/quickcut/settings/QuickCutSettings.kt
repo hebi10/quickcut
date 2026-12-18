@@ -35,6 +35,12 @@ class QuickCutSettings(context: Context) {
         "quickcut_last_settings_v1", Context.MODE_PRIVATE,
     )
 
+    fun automaticUpdatesEnabled(): Boolean = preferences.getBoolean("check_production_updates", true)
+
+    fun setAutomaticUpdatesEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean("check_production_updates", enabled).apply()
+    }
+
     fun loadThemeMode(): QuickCutThemeMode = runCatching {
         QuickCutThemeMode.valueOf(
             preferences.getString("theme_mode", QuickCutThemeMode.SYSTEM.name)

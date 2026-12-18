@@ -826,7 +826,7 @@ class BatchViewModel internal constructor(
         notification = null
         job = viewModelScope.launch {
             try {
-                persistSession()
+                persistSessionOffMain()
                 ExportWorkMonitor.awaitReady(workId)
                 val sourceRows = files.toList()
                 exports@ for (sourceRow in sourceRows) {
@@ -898,17 +898,18 @@ class BatchViewModel internal constructor(
                                 val result = VideoExporter(context.applicationContext).export(
                                     timeline = timeline,
                                     onDiagnosticStarted = { operationId ->
-                                        update(row.uri) { it.copy(diagnosticId = operationId) }
+                                        // Include the ID in the next output or failure checkpoint.
+                                        updateInMemory(row.uri) { it.copy(diagnosticId = operationId) }
                                     },
                                     onProgress = { percent ->
-                                        update(row.uri, persist = false) { it.copy(progress=percent) }
+                                        updateInMemory(row.uri) { it.copy(progress=percent) }
                                         ExportWorkMonitor.update(workId,
                                             "$runPosition/${files.size} · ${currentExportStage.label}", percent,
                                             canCancel = !isFinalizing)
                                     },
                                     onFinalizing = {
                                         isFinalizing = true
-                                        update(row.uri, persist = false) { it.copy(progress=null) }
+                                        updateInMemory(row.uri) { it.copy(progress=null) }
                                         ExportWorkMonitor.update(workId, "${row.displayName} · 갤러리 저장 완료 처리 중", canCancel = false)
                                     },
                                     onOutputCreated = { output ->
@@ -940,7 +941,7 @@ class BatchViewModel internal constructor(
                                     onStage = { stage ->
                                         if (stage != currentExportStage) {
                                             currentExportStage = stage
-                                            update(row.uri, persist = false) { it.copy(progress = null) }
+                                            updateInMemory(row.uri) { it.copy(progress = null) }
                                             ExportWorkMonitor.update(workId,
                                                 "$runPosition/${files.size} · ${stage.label}",
                                                 canCancel = !isFinalizing)
@@ -948,23 +949,18 @@ class BatchViewModel internal constructor(
                                     },
                                     onDiagnostics = { details ->
                                         diagnostics = details
-                                        update(row.uri, persist = false) {
+                                        updateInMemory(row.uri) {
                                             it.copy(reason = details.explanation().takeIf(String::isNotBlank))
                                         }
                                     },
                                     onReport = { report ->
-                                        // Reporting follows publication. A journal failure here
-                                        // must not turn a saved video into a failed export.
-                                        runCatching {
-                                            update(row.uri) {
-                                                if (committedOutput != null &&
-                                                    it.status == BatchFileStatus.SAVED &&
-                                                    it.savedOutputUri == committedOutput.toString())
-                                                    it.copy(exportReport = report) else it
-                                            }
-                                        }.onFailure {
-                                            notification = if (completionJournal.requiresRecovery) completionRecordingWarning
-                                                else "영상은 저장했지만 처리 방식 기록을 보관하지 못했습니다."
+                                        // Publication is already recorded. Flush optional telemetry
+                                        // with the next row or the mandatory final checkpoint.
+                                        updateInMemory(row.uri) {
+                                            if (committedOutput != null &&
+                                                it.status == BatchFileStatus.SAVED &&
+                                                it.savedOutputUri == committedOutput.toString())
+                                                it.copy(exportReport = report) else it
                                         }
                                     },
                                 )
@@ -1014,8 +1010,8 @@ class BatchViewModel internal constructor(
                 }
             } catch (_: CancellationException) {
                 files = files.map {
-                    if (it.status == BatchFileStatus.WAITING) {
-                        it.copy(status=BatchFileStatus.SKIPPED,reason="작업이 중지됐습니다.")
+                    if (it.status == BatchFileStatus.WAITING || it.status == BatchFileStatus.RUNNING) {
+                        it.copy(status=BatchFileStatus.SKIPPED, progress=null, reason="작업이 중지됐습니다.")
                     } else it
                 }
             } catch (error: Exception) {
@@ -1026,31 +1022,43 @@ class BatchViewModel internal constructor(
                     else it
                 }
             } finally {
-                isFinalizing = false
-                runState = BatchRunState.FINISHED
+                // Keep the queue locked until its final record has finished, including on cancel.
+                isFinalizing = true
+                ExportWorkMonitor.update(workId, "일괄 저장 결과 기록 중", canCancel = false)
                 completedCount = files.count { it.status != BatchFileStatus.WAITING && it.status != BatchFileStatus.RUNNING }
-                originalStatus = if (performedOriginalAction != OriginalAction.KEEP &&
-                    originalCandidates.isNotEmpty()) OriginalActionStatus.READY
-                else OriginalActionStatus.NONE
-                job = null
-                runCatching { persistSession() }.onFailure {
+                runCatching {
+                    withContext(NonCancellable) {
+                        persistSessionOffMain(journalSnapshot(state = BatchRunState.FINISHED))
+                    }
+                }.onFailure {
+                    persistenceFailed = true
                     notification = if (completionJournal.requiresRecovery) completionRecordingWarning
                         else "작업 결과를 기록하지 못했습니다. 저장 공간을 확인해 주세요."
                 }
                 if (completionJournal.requiresRecovery) notification = completionRecordingWarning
+                originalStatus = if (performedOriginalAction != OriginalAction.KEEP &&
+                    originalCandidates.isNotEmpty()) OriginalActionStatus.READY
+                else OriginalActionStatus.NONE
+                isFinalizing = false
+                job = null
                 ExportWorkMonitor.finish(workId)
+                runState = BatchRunState.FINISHED
             }
         }
     }
 
-    private fun update(uri: String, persist: Boolean = true, block: (BatchFile) -> BatchFile) {
+    private suspend fun update(uri: String, block: (BatchFile) -> BatchFile) {
+        updateInMemory(uri, block)
+        persistSessionOffMain()
+    }
+
+    private fun updateInMemory(uri: String, block: (BatchFile) -> BatchFile) {
         files = files.map { if (it.uri == uri) block(it) else it }
         completedCount = files.count {
             it.status == BatchFileStatus.SAVED ||
                 it.status == BatchFileStatus.SKIPPED ||
                 it.status == BatchFileStatus.FAILED
         }
-        if (persist) persistSession()
     }
 
     fun cancel() { if (!isFinalizing) job?.cancel() }
@@ -1174,19 +1182,6 @@ class BatchViewModel internal constructor(
             persistenceFailed = false
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: Exception) {
-            persistenceFailed = true
-            throw error
-        }
-    }
-
-    /** Output-URI and completion records still commit synchronously before publication. */
-    private fun persistSession() {
-        check(!journalUnreadable) { "이전 일괄 작업 기록을 읽을 수 없습니다." }
-        invalidatePassivePersist()
-        try {
-            sessionStore.save(journalSnapshot())
-            persistenceFailed = false
         } catch (error: Exception) {
             persistenceFailed = true
             throw error

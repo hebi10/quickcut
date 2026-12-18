@@ -3,10 +3,10 @@ package com.hebi.quickcut.segments
 import com.hebi.quickcut.ui.fastCutSuggestionText
 import com.hebi.quickcut.ui.CutIcons
 import com.hebi.quickcut.ui.FirstVisitGuideBanner
-import android.content.ActivityNotFoundException
-import android.content.Intent
+import android.app.NotificationManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,12 +69,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.hebi.quickcut.editor.TrimInput
 import com.hebi.quickcut.editor.formatTime
+import com.hebi.quickcut.export.ExportWorkMonitor
 import com.hebi.quickcut.ui.ClipThumbnail
 import com.hebi.quickcut.ui.CutSmallShape
 import com.hebi.quickcut.ui.preciseTime
@@ -98,6 +101,7 @@ fun ExtractionScreen(
 ) {
     val palette = LocalCutPalette.current
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val session = model.session
     val selected = model.selected
     val draft = if (session != null && selected != null) {
@@ -265,6 +269,10 @@ fun ExtractionScreen(
                 }
             }
             if (model.exporting) {
+                val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+                val notificationsEnabled = remember(context, lifecycleState) {
+                    context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+                }
                 Text("${model.activeIndex}/${session.items.size} · ${model.currentStage.label}",
                     color = palette.primaryText)
                 if (model.progressPercent != null) {
@@ -276,6 +284,7 @@ fun ExtractionScreen(
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 Text(if (model.finalizing) "완료 파일 확인 중에는 취소할 수 없습니다."
+                    else if (!notificationsEnabled) "알림이 꺼져 있습니다. 저장은 계속되며 이 화면에서 중단할 수 있습니다."
                     else "완료된 파일은 보존되며 현재 작업은 취소할 수 있습니다.",
                     color = palette.secondaryText,
                     style = MaterialTheme.typography.bodySmall)
@@ -294,7 +303,11 @@ fun ExtractionScreen(
                         color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
                 }
                 Button(
-                    onClick = model::inspectBeforeSave,
+                    onClick = {
+                        // The export itself uses the application, so request from the visible host only.
+                        activity?.let(ExportWorkMonitor::requestNotification)
+                        model.inspectBeforeSave()
+                    },
                     enabled = canSwitch && !model.blocked && pendingCount > 0,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     shape = CutShape,
@@ -324,14 +337,18 @@ fun ExtractionScreen(
         )
     }
 
-    if (model.pendingReplacement != null) {
+    model.pendingReplacement?.let { uri ->
+        val restart = uri.toString() == session?.sourceUri
         AlertDialog(
             onDismissRequest = model::cancelReplacement,
-            title = { Text("다른 영상을 열까요?") },
-            text = { Text("새 영상을 열면 지금 편집하는 구간과 재시도 기록이 사라집니다. " +
-                "원본 영상과 이미 저장한 MP4는 유지됩니다.") },
+            title = { Text(if (restart) "같은 영상으로 다시 시작할까요?" else "다른 영상을 열까요?") },
+            text = {
+                Text(if (restart) "저장한 구간 목록을 비우고 다시 편집합니다. 원본 영상과 저장한 MP4는 유지됩니다."
+                    else "새 영상을 열면 지금 편집하는 구간과 재시도 기록이 사라집니다. " +
+                        "원본 영상과 이미 저장한 MP4는 유지됩니다.")
+            },
             confirmButton = {
-                TextButton(onClick = model::confirmReplacement) { Text("새 영상 열기") }
+                TextButton(onClick = model::confirmReplacement) { Text(if (restart) "새로 시작" else "새 영상 열기") }
             },
             dismissButton = {
                 TextButton(onClick = model::cancelReplacement) { Text("기존 구간 유지") }
@@ -668,18 +685,8 @@ private fun ExtractionRow(
                         color = palette.primaryText, style = MaterialTheme.typography.bodySmall)
                 }
                 if (item.status == ExtractionStatus.SAVED && item.outputUri != null) {
-                    TextButton(onClick = {
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(Uri.parse(item.outputUri), "video/mp4")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            })
-                        } catch (_: ActivityNotFoundException) {
-                            model.dismissNotice()
-                        } catch (_: SecurityException) {
-                            model.recoverOutputs()
-                        }
-                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("열기") }
+                    TextButton(onClick = { model.openResult(context, item.outputUri) },
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("열기") }
                 } else if (canRemove) {
                     IconButton(onClick = { model.removeSegment(item.range.id) },
                         enabled = canSwitch && !model.blocked,

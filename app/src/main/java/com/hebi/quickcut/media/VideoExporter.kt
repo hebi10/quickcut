@@ -45,8 +45,8 @@ class VideoExporter(private val context: Context) {
         outputBaseName: String? = null,
         exportMode: ExportMode = ExportMode.ALLOW_REENCODE,
         outputQuality: ExportQualitySettings = ExportQualitySettings(),
-        onOutputCreated: (Uri) -> Unit = {},
-        onCommitted: (Uri) -> Unit = {},
+        onOutputCreated: suspend (Uri) -> Unit = {},
+        onCommitted: suspend (Uri) -> Unit = {},
         resolvedOriginalDate: OriginalTimestamp? = null,
         onReport: (ExportReport) -> Unit = {},
         onDiagnostics: (ExportDiagnostics) -> Unit = {},
@@ -99,8 +99,8 @@ class VideoExporter(private val context: Context) {
         outputBaseName: String?,
         exportMode: ExportMode,
         outputQuality: ExportQualitySettings,
-        onOutputCreated: (Uri) -> Unit,
-        onCommitted: (Uri) -> Unit,
+        onOutputCreated: suspend (Uri) -> Unit,
+        onCommitted: suspend (Uri) -> Unit,
         resolvedOriginalDate: OriginalTimestamp?,
         onReport: (ExportReport) -> Unit,
         onDiagnostics: (ExportDiagnostics) -> Unit,
@@ -259,7 +259,7 @@ class VideoExporter(private val context: Context) {
                 }
                 if (direct != null) {
                     reportPublished(ExportReport(
-                        nativeExportMethod(checkNotNull(pendingResult), expectAudio),
+                        checkNotNull(pendingResult).method(expectAudio),
                         SystemClock.elapsedRealtime() - startedAt, diagnostics = diagnostics,
                     ), onReport)
                     return direct
@@ -268,10 +268,12 @@ class VideoExporter(private val context: Context) {
             // A source-level refusal is independent of the output descriptor.
             // Retry in private storage only when the destination may be the issue.
             val stagedAllowed = nativeReason == null || nativeReason == FastExportReason.OUTPUT_VALIDATION
+            val joined = if (nativeEligible && timeline.clips.size > 1)
+                FastMp4Join.tryExport(context, timeline, temporary, onProgress) else null
             val nativeResult = if (!nativeEligible || !stagedAllowed) null else try {
-                    NativeSmartCutTrimmer.tryExport(context, timeline, temporary, onProgress,
+                    (joined ?: NativeSmartCutTrimmer.tryExport(context, timeline, temporary, onProgress,
                         onUnavailable = { nativeReason = it },
-                        copyVideoOnly = exportMode == ExportMode.FAST_ONLY)
+                        copyVideoOnly = exportMode == ExportMode.FAST_ONLY))
                         ?.also {
                             onStage(ExportStage.VALIDATING)
                             withContext(Dispatchers.IO) {
@@ -301,9 +303,7 @@ class VideoExporter(private val context: Context) {
                         throw IOException("이전 저장 시도의 임시 파일을 정리할 수 없습니다.")
                     }
                 }
-                if (nativeEligible && timeline.clips.size == 1) {
-                    PlatformCut.checkFallback(context, timeline.clips.first())
-                }
+                PlatformCut.checkFallback(context, timeline)
                 val optimizeTrim = if (outputPlan == null && !hasEffects) timeline.clips.singleOrNull()?.let { clip ->
                     withContext(Dispatchers.IO) { ExactTrimOptimization.canOptimize(context, clip) }
                 } ?: false else false
@@ -313,7 +313,11 @@ class VideoExporter(private val context: Context) {
                         optimizeTrim && outputPlan == null, onStage, outputPlan)
                 }
             } else {
-                val engine = if (nativeResult.independent) "platform_cut" else "native_smart_cut"
+                val engine = when {
+                    joined != null -> "stream_join"
+                    nativeResult.independent -> "platform_cut"
+                    else -> "native_smart_cut"
+                }
                 Log.i("QuickCutExport", "method=$engine copiedVideoPackets=" +
                     nativeResult.copiedPackets + " encodedVideoPackets=" + nativeResult.encodedPackets)
                 null
@@ -338,7 +342,7 @@ class VideoExporter(private val context: Context) {
             reportPublished(
                 ExportReport(
                     if (nativeResult != null) {
-                        nativeExportMethod(nativeResult, expectAudio)
+                        nativeResult.method(expectAudio)
                     } else ExportReportMapper.method(
                         checkNotNull(media3Result).videoConversionProcess,
                         media3Result.audioConversionProcess,
@@ -357,13 +361,6 @@ class VideoExporter(private val context: Context) {
         }
     }
 
-    private fun nativeExportMethod(result: NativeSmartCutResult, expectAudio: Boolean): ExportMethod =
-        when {
-            result.encodedPackets > 0 -> ExportMethod.PARTIAL_REENCODE
-            expectAudio -> ExportMethod.AUDIO_REENCODE
-            else -> ExportMethod.ORIGINAL_COPY
-        }
-
     /** Stage dated copies privately: malformed headers can never reach the gallery. */
     private suspend fun saveDatedCopy(
         timeline: EditTimeline,
@@ -372,8 +369,8 @@ class VideoExporter(private val context: Context) {
         outputBaseName: String?,
         onProgress: (Int?) -> Unit,
         onFinalizing: () -> Unit,
-        onOutputCreated: (Uri) -> Unit,
-        onCommitted: (Uri) -> Unit,
+        onOutputCreated: suspend (Uri) -> Unit,
+        onCommitted: suspend (Uri) -> Unit,
         onStage: (ExportStage) -> Unit,
     ): Uri {
         val file = File(context.cacheDir, "quickcut_date_" + UUID.randomUUID() + ".mp4")

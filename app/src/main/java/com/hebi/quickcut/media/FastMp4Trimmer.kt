@@ -93,7 +93,7 @@ internal object FastMp4Trimmer {
             if (video.getString(MediaFormat.KEY_MIME) !in
                 setOf(MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC)
             ) return unavailable(UnavailableReason.VIDEO_CODEC)
-            if (video.containsKey(MediaFormat.KEY_COLOR_TRANSFER) &&
+            if (PlatformCut.hasHdrSignal(video) || video.containsKey(MediaFormat.KEY_COLOR_TRANSFER) &&
                 video.getInteger(MediaFormat.KEY_COLOR_TRANSFER) !=
                     MediaFormat.COLOR_TRANSFER_SDR_VIDEO
             ) return unavailable(UnavailableReason.COLOR_FORMAT)
@@ -211,7 +211,7 @@ internal object FastMp4Trimmer {
         return extractor.sampleTime == timeUs && isClosedSyncSample(extractor, format)
     }
 
-    private fun isClosedSyncSample(extractor: MediaExtractor, format: MediaFormat): Boolean {
+    internal fun isClosedSyncSample(extractor: MediaExtractor, format: MediaFormat): Boolean {
         val flags = extractor.sampleFlags
         if (flags and MediaExtractor.SAMPLE_FLAG_SYNC == 0 ||
             flags and (MediaExtractor.SAMPLE_FLAG_ENCRYPTED or MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0
@@ -251,143 +251,8 @@ internal object FastMp4Trimmer {
             writer.start()
             started = true
 
-            var buffer = ByteBuffer.allocateDirect(1024 * 1024)
-            val info = MediaCodec.BufferInfo()
-            var videoSamples = 0
-            var audioSamples = 0
-            var sampleNumber = 0
-            var lastProgressAt = 0L
-            var lastProgress = -1
-            var lastVideoTimeUs = -1L
-            var lastAudioTimeUs = -1L
-            var endProbeBudget: FastTrimBoundary.Budget? = null
-            var closedFenceReached = false
-            val videoFormat = extractor.getTrackFormat(plan.videoTrack)
-            val spanUs = plan.endUs - plan.startUs
-
-            while (true) {
-                if (sampleNumber++ % 64 == 0) currentCoroutineContext().ensureActive()
-                val index = extractor.sampleTrackIndex
-                if (index < 0) break
-                val timeUs = extractor.sampleTime
-                if (index == plan.videoTrack) {
-                    if (videoSamples > 0 && timeUs < plan.startUs) {
-                        throw FastTrimUnavailableException("Video contains frames before the retained sync sample")
-                    }
-                    // Keep decode order and original PTS for B-frames. Mid-stream
-                    // cuts cannot safely discard their forward reference frames.
-                    if (!plan.copyToEndOfSource && !plan.closedEnd && timeUs < lastVideoTimeUs) {
-                        throw FastTrimUnavailableException("Reordered video timestamps")
-                    }
-                    lastVideoTimeUs = timeUs
-                } else {
-                    if (timeUs < lastAudioTimeUs) {
-                        throw FastTrimUnavailableException("Reordered audio timestamps")
-                    }
-                    lastAudioTimeUs = timeUs
-                }
-                if (timeUs < plan.startUs) {
-                    extractor.advance()
-                    continue
-                }
-                if (!plan.copyToEndOfSource && timeUs >= plan.endUs) {
-                    if (index == plan.videoTrack) {
-                        // The first excluded PTS is not a decode-order boundary:
-                        // it can be followed by a retained B-frame. Prove the
-                        // boundary using this exact cursor, never a separate seek
-                        // which could skip the omitted picture. Reversal above
-                        // declines before any such frame can be silently lost.
-                        if (plan.closedEnd) {
-                            if (timeUs != plan.endUs || !isClosedSyncSample(extractor, videoFormat)) {
-                                throw FastTrimUnavailableException("Closed video end changed")
-                            }
-                            closedFenceReached = true
-                        } else {
-                            val budget = endProbeBudget ?: FastTrimBoundary.Budget(
-                                SystemClock.elapsedRealtime()).also { endProbeBudget = it }
-                            if (!budget.include(extractor.sampleSize, SystemClock.elapsedRealtime())) {
-                                throw FastTrimUnavailableException("Could not prove video end within lookahead budget")
-                            }
-                            val closedFence = isClosedSyncSample(extractor, videoFormat)
-                            currentCoroutineContext().ensureActive()
-                            if (!budget.withinTime(SystemClock.elapsedRealtime())) {
-                                throw FastTrimUnavailableException("Video end proof exceeded lookahead time budget")
-                            }
-                            if (!closedFence) {
-                                extractor.advance()
-                                continue
-                            }
-                            endProbeBudget = null
-                        }
-                    }
-                    // A shorter track may already be at EOS, so waiting for every
-                    // track to cross endUs would scan the other track's entire tail.
-                    // Unselect changes the current sample to a remaining track;
-                    // do not advance here or that track's next sample is skipped.
-                    extractor.unselectTrack(index)
-                    continue
-                }
-
-                val isVideo = index == plan.videoTrack
-                if (!isVideo && audioSamples == 0 &&
-                    !canMuxAudioStart(Build.VERSION.SDK_INT, plan.startUs, timeUs)
-                ) {
-                    throw FastTrimUnavailableException("Framework muxer cannot preserve the first audio timestamp")
-                }
-                if (isVideo && videoSamples == 0 &&
-                    (timeUs != plan.startUs || extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC == 0)
-                ) throw FastTrimUnavailableException("Requested first video keyframe changed")
-                if (isVideo && videoSamples == 0 && plan.closedEnd &&
-                    !isClosedSyncSample(extractor, videoFormat)
-                ) throw FastTrimUnavailableException("Closed video start changed")
-                if ((extractor.sampleFlags and
-                    (MediaExtractor.SAMPLE_FLAG_ENCRYPTED or
-                        MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME)) != 0
-                ) {
-                    throw FastTrimUnavailableException("Encrypted or partial samples are unsupported")
-                }
-                val sampleSize = extractor.sampleSize
-                if (sampleSize <= 0L || sampleSize > MAX_SAMPLE_BYTES) {
-                    throw FastTrimUnavailableException("Invalid compressed sample size")
-                }
-                if (sampleSize > buffer.capacity()) {
-                    buffer = ByteBuffer.allocateDirect(sampleSize.toInt())
-                }
-                buffer.clear()
-                val copied = extractor.readSampleData(buffer, 0)
-                if (copied.toLong() != sampleSize) {
-                    throw FastTrimUnavailableException("Compressed sample was not fully read")
-                }
-                val sampleFlags = if (isVideo &&
-                    (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0
-                ) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                info.set(0, copied, timeUs - plan.startUs, sampleFlags)
-                buffer.position(0)
-                buffer.limit(copied)
-                writer.writeSampleData(if (isVideo) videoOutput else audioOutput
-                    ?: throw FastTrimUnavailableException("Unexpected audio track"), buffer, info)
-                if (isVideo) videoSamples++ else audioSamples++
-
-                val elapsed = SystemClock.elapsedRealtime()
-                val percent = (((timeUs - plan.startUs) * 100L) / spanUs)
-                    .toInt().coerceIn(0, 99)
-                if (percent > lastProgress && elapsed - lastProgressAt >= 250L) {
-                    lastProgress = percent
-                    lastProgressAt = elapsed
-                    main.post { onProgress(percent) }
-                }
-                extractor.advance()
-            }
-            currentCoroutineContext().ensureActive()
-            if (endProbeBudget?.withinTime(SystemClock.elapsedRealtime()) == false) {
-                throw FastTrimUnavailableException("Video end proof exceeded lookahead time budget")
-            }
-            if (plan.closedEnd && !closedFenceReached) {
-                throw FastTrimUnavailableException("Closed video end was not found")
-            }
-            if (videoSamples == 0 || (plan.audioTrack != null && audioSamples == 0)) {
-                throw FastTrimUnavailableException("Output is missing a required track")
-            }
+            copySamples(extractor, plan, writer, videoOutput, audioOutput, 0L,
+                plan.endUs - plan.startUs, joining = false) { percent -> main.post { onProgress(percent) } }
             writer.stop()
             started = false
             main.post { onProgress(100) }
@@ -402,6 +267,169 @@ internal object FastMp4Trimmer {
             runCatching { muxer?.release() }
             extractor.release()
         }
+    }
+
+    /** The caller selects and positions the tracks. Each joined clip uses its own timestamp base. */
+    internal suspend fun copySamples(
+        extractor: MediaExtractor,
+        plan: Plan,
+        writer: MediaMuxer,
+        videoOutput: Int,
+        audioOutput: Int?,
+        offsetUs: Long,
+        spanUs: Long,
+        joining: Boolean,
+        onProgress: (Int) -> Unit,
+    ): Int {
+        var buffer = ByteBuffer.allocateDirect(1024 * 1024)
+        val info = MediaCodec.BufferInfo()
+        var videoSamples = 0
+        var audioSamples = 0
+        var sampleNumber = 0
+        var lastProgressAt = 0L
+        var lastProgress = -1
+        var lastVideoTimeUs = -1L
+        var lastAudioTimeUs = -1L
+        var endProbeBudget: FastTrimBoundary.Budget? = null
+        var closedFenceReached = false
+        val videoFormat = extractor.getTrackFormat(plan.videoTrack)
+        var latestVideoUs = -1L
+
+        while (true) {
+            if (sampleNumber++ % 64 == 0) currentCoroutineContext().ensureActive()
+            val index = extractor.sampleTrackIndex
+            if (index < 0) break
+            val timeUs = extractor.sampleTime
+            if (index == plan.videoTrack) {
+                if (videoSamples > 0 && timeUs < plan.startUs) {
+                    throw FastTrimUnavailableException("Video contains frames before the retained sync sample")
+                }
+                // Keep decode order and original PTS for B-frames. Mid-stream
+                // cuts cannot safely discard their forward reference frames.
+                if (!plan.copyToEndOfSource && !plan.closedEnd && timeUs < lastVideoTimeUs) {
+                    throw FastTrimUnavailableException("Reordered video timestamps")
+                }
+                lastVideoTimeUs = timeUs
+            } else {
+                if (timeUs < lastAudioTimeUs) {
+                    throw FastTrimUnavailableException("Reordered audio timestamps")
+                }
+                lastAudioTimeUs = timeUs
+            }
+            if (timeUs < plan.startUs) {
+                extractor.advance()
+                continue
+            }
+            if (!plan.copyToEndOfSource && timeUs >= plan.endUs) {
+                if (index == plan.videoTrack) {
+                    // The first excluded PTS is not a decode-order boundary:
+                    // it can be followed by a retained B-frame. Prove the
+                    // boundary using this exact cursor, never a separate seek
+                    // which could skip the omitted picture. Reversal above
+                    // declines before any such frame can be silently lost.
+                    if (plan.closedEnd) {
+                        if (timeUs != plan.endUs || !isClosedSyncSample(extractor, videoFormat)) {
+                            throw FastTrimUnavailableException("Closed video end changed")
+                        }
+                        closedFenceReached = true
+                    } else {
+                        val budget = endProbeBudget ?: FastTrimBoundary.Budget(
+                            SystemClock.elapsedRealtime()).also { endProbeBudget = it }
+                        if (!budget.include(extractor.sampleSize, SystemClock.elapsedRealtime())) {
+                            throw FastTrimUnavailableException("Could not prove video end within lookahead budget")
+                        }
+                        val closedFence = isClosedSyncSample(extractor, videoFormat)
+                        currentCoroutineContext().ensureActive()
+                        if (!budget.withinTime(SystemClock.elapsedRealtime())) {
+                            throw FastTrimUnavailableException("Video end proof exceeded lookahead time budget")
+                        }
+                        if (!closedFence) {
+                            extractor.advance()
+                            continue
+                        }
+                        endProbeBudget = null
+                    }
+                }
+                // A shorter track may already be at EOS, so waiting for every
+                // track to cross endUs would scan the other track's entire tail.
+                // Unselect changes the current sample to a remaining track;
+                // do not advance here or that track's next sample is skipped.
+                extractor.unselectTrack(index)
+                continue
+            }
+
+            val isVideo = index == plan.videoTrack
+            if (!isVideo && audioSamples == 0 &&
+                !canMuxAudioStart(Build.VERSION.SDK_INT, plan.startUs, timeUs)
+            ) {
+                throw FastTrimUnavailableException("Framework muxer cannot preserve the first audio timestamp")
+            }
+            if (isVideo && videoSamples == 0 &&
+                (timeUs != plan.startUs || extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC == 0)
+            ) throw FastTrimUnavailableException("Requested first video keyframe changed")
+            if (isVideo && videoSamples == 0 && (plan.closedEnd || joining) &&
+                !isClosedSyncSample(extractor, videoFormat)
+            ) throw FastTrimUnavailableException("Closed video start changed")
+            if ((extractor.sampleFlags and
+                (MediaExtractor.SAMPLE_FLAG_ENCRYPTED or
+                    MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME)) != 0
+            ) {
+                throw FastTrimUnavailableException("Encrypted or partial samples are unsupported")
+            }
+            val sampleSize = extractor.sampleSize
+            if (sampleSize <= 0L || sampleSize > MAX_SAMPLE_BYTES) {
+                throw FastTrimUnavailableException("Invalid compressed sample size")
+            }
+            if (sampleSize > buffer.capacity()) {
+                buffer = ByteBuffer.allocateDirect(sampleSize.toInt())
+            }
+            buffer.clear()
+            val copied = extractor.readSampleData(buffer, 0)
+            if (copied.toLong() != sampleSize) {
+                throw FastTrimUnavailableException("Compressed sample was not fully read")
+            }
+            val sampleFlags = if (isVideo &&
+                (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0
+            ) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+            val localUs = timeUs - plan.startUs
+            if (joining) {
+                if (timeUs >= plan.endUs || (!isVideo && audioSamples == 0 && localUs > 24_000L)) {
+                    throw FastTrimUnavailableException("Incompatible track offset at join")
+                }
+                if (isVideo) latestVideoUs = maxOf(latestVideoUs, timeUs)
+            }
+            info.set(0, copied, offsetUs + localUs, sampleFlags)
+            buffer.position(0)
+            buffer.limit(copied)
+            writer.writeSampleData(if (isVideo) videoOutput else audioOutput
+                ?: throw FastTrimUnavailableException("Unexpected audio track"), buffer, info)
+            if (isVideo) videoSamples++ else audioSamples++
+
+            val elapsed = SystemClock.elapsedRealtime()
+            val percent = (((offsetUs + localUs) * 100L) / spanUs)
+                .toInt().coerceIn(0, 99)
+            if (percent > lastProgress && elapsed - lastProgressAt >= 250L) {
+                lastProgress = percent
+                lastProgressAt = elapsed
+                onProgress(percent)
+            }
+            extractor.advance()
+        }
+        currentCoroutineContext().ensureActive()
+        if (endProbeBudget?.withinTime(SystemClock.elapsedRealtime()) == false) {
+            throw FastTrimUnavailableException("Video end proof exceeded lookahead time budget")
+        }
+        if (plan.closedEnd && !closedFenceReached) {
+            throw FastTrimUnavailableException("Closed video end was not found")
+        }
+        if (videoSamples == 0 || (plan.audioTrack != null && audioSamples == 0)) {
+            throw FastTrimUnavailableException("Output is missing a required track")
+        }
+        if (joining && (plan.endUs - latestVideoUs !in 1L..100_000L ||
+                (plan.audioTrack != null && plan.endUs - lastAudioTimeUs !in 1L..25_000L))) {
+            throw FastTrimUnavailableException("Track duration does not cover join")
+        }
+        return videoSamples
     }
 }
 

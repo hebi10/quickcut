@@ -11,7 +11,8 @@ def verify_reports(root):
     expected = {
         "Stage18TextEditorScreensInstrumentedTest": ("largeFontTabletRendersPinnedApplyAndMultipleLayers",),
         "CutIntegrationTest": ("contentUriPreservesSourceAndCopiesSafeTail", "pqPrefix",
-                               "hlgPrefix", "rotatedVideoRetainsNativePath"),
+                               "hlgPrefix", "rotatedVideoRetainsNativePath", "wholeFilesJoinWithoutEncoding",
+                               "hdrRefusesUnverifiedFallbackInEveryClip"),
         "NativeSmartCutInstrumentedTest": ("main10SdrUsesPartialProcessingAndPreservesColor",
                                           "hdr10UsesPartialProcessingAndPreservesColor",
                                           "hlgUsesPartialProcessingAndPreservesColor",
@@ -85,5 +86,13 @@ if __name__ == "__main__":
         raise SystemExit("Assertions required")
     outputs = Path("app/build/outputs")
     verify_reports(outputs / "androidTest-results/connected")
+    joined, = (outputs / "connected_android_test_additional_output").rglob("joined.mp4")
+    sources = [Path("app/src/androidTest/assets/quickcut_" + name + ".mp4") for name in ("keyframes", "second")]
+    assert hashes(joined) == hashes(sources[0]) + hashes(sources[1])
+    decoded = frames(joined)
+    assert len(decoded) == 480
+    assert all(abs(float(f["best_effort_timestamp_time"]) - i / 30) < .001 for i, f in enumerate(decoded))
+    run("ffmpeg", "-v", "error", "-xerror", "-i", joined, "-map", "0:a:0", "-f", "null", "-")
+    print("Verified 480 joined frames, order, presentation times and audio decoding")
     for name in ("avc", "pq", "hlg", "rotated"):
         verify_cut(outputs / "connected_android_test_additional_output", name)

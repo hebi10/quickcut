@@ -92,13 +92,7 @@ object ExportQualityInspector {
                     fps = if (format.containsKey(MediaFormat.KEY_FRAME_RATE))
                         runCatching { format.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat() }
                             .getOrNull()?.takeIf { it in 1f..240f } else null
-                    if (format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
-                        val transfer = runCatching {
-                            format.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
-                        }.getOrNull()
-                        hdr = transfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
-                            transfer == MediaFormat.COLOR_TRANSFER_HLG
-                    }
+                    hdr = PlatformCut.hasHdrSignal(format)
                     break
                 }
             } finally {

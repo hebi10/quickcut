@@ -22,7 +22,18 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.ContinuationInterceptor
 
-internal data class NativeSmartCutResult(val copiedPackets: Long, val encodedPackets: Long, val independent: Boolean = false)
+internal data class NativeSmartCutResult(
+    val copiedPackets: Long,
+    val encodedPackets: Long,
+    val independent: Boolean = false,
+    val audioCopied: Boolean = false,
+) {
+    fun method(expectAudio: Boolean): ExportMethod = when {
+        encodedPackets > 0 -> ExportMethod.PARTIAL_REENCODE
+        expectAudio && !audioCopied -> ExportMethod.AUDIO_REENCODE
+        else -> ExportMethod.ORIGINAL_COPY
+    }
+}
 
 /** A failed attempt owns only its cache file, never a published gallery item. */
 internal object NativeSmartCutTrimmer {

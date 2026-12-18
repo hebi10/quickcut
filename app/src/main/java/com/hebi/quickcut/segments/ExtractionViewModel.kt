@@ -1,6 +1,7 @@
 package com.hebi.quickcut.segments
 
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -112,6 +113,21 @@ class ExtractionViewModel(
     }
 
     fun dismissNotice() { notice = null }
+
+    internal fun openResult(context: Context, outputUri: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.parse(outputUri), "video/mp4")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        } catch (_: ActivityNotFoundException) {
+            notice = "영상을 열 수 있는 앱을 찾을 수 없습니다. 저장된 파일은 갤러리에서 확인해 주세요."
+        } catch (_: SecurityException) {
+            notice = "저장한 영상을 열 수 없어 파일 접근 상태를 다시 확인합니다."
+            recoverOutputs()
+        }
+    }
+
     fun selectRange(id: Long) {
         if (!busy && session?.items?.any { it.range.id == id } == true) selectedId = id
     }
@@ -122,14 +138,18 @@ class ExtractionViewModel(
             return
         }
         val current = session
-        if (current?.sourceUri == uri.toString()) {
-            retainSourceAccess(context, uri)
-            notice = "같은 영상을 선택해 기존 구간과 저장 기록을 유지했습니다."
-            return
-        }
-        if (current != null && current.items.any { it.status != ExtractionStatus.SAVED }) {
-            pendingReplacement = uri
-            return
+        if (current != null) {
+            val sameSource = current.sourceUri == uri.toString()
+            val unfinished = current.items.any { it.status != ExtractionStatus.SAVED }
+            if (sameSource && unfinished) {
+                retainSourceAccess(context, uri)
+                notice = "같은 영상을 선택해 기존 구간과 저장 기록을 유지했습니다."
+                return
+            }
+            if (sameSource || unfinished) {
+                pendingReplacement = uri
+                return
+            }
         }
         loadVideo(context.applicationContext, uri)
     }

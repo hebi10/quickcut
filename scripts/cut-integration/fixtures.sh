@@ -21,6 +21,14 @@ ffmpeg -hide_banner -loglevel error -y \
   -c:a aac -b:a 64k -shortest \
   app/src/androidTest/assets/quickcut_keyframes.mp4
 
+# Different pictures and audio, matching codec headers. The join must keep source order.
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i testsrc2=size=320x240:rate=30 \
+  -f lavfi -i sine=frequency=440:sample_rate=44100 \
+  -vf hflip -t 8 -c:v libx264 -preset ultrafast -pix_fmt yuv420p \
+  -g 60 -keyint_min 60 -sc_threshold 0 -c:a aac -b:a 64k -shortest \
+  app/src/androidTest/assets/quickcut_second.mp4
+
 # Closed GOP B-frames reproduce downloaded videos with reordered timestamps.
 ffmpeg -hide_banner -loglevel error -y \
   -f lavfi -i testsrc2=size=320x240:rate=30 \

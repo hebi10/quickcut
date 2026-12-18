@@ -102,6 +102,45 @@ class CutIntegrationTest {
     @Test fun pqPrefix() = prefix("pq")
     @Test fun hlgPrefix() = prefix("hlg")
 
+    @Test fun wholeFilesJoinWithoutEncoding(): Unit = runBlocking {
+        val files = listOf(source("keyframes"), source("second"))
+        val original = files.map { it.readBytes() }
+        val timeline = EditTimeline(files.mapIndexed { i, input ->
+            VideoClip(i + 1L, Uri.fromFile(input).toString(), 8000L, hasAudio = true)
+        })
+        val assessment = ExportPlanner.analyze(context, timeline, SaveDateMode.CURRENT)
+        assertTrue(assessment.explanation, assessment.fastAvailable)
+        var report: ExportReport? = null
+        val result = VideoExporter(context).export(timeline, {}, {},
+            exportMode = ExportMode.FAST_ONLY, onReport = { report = it })
+        try {
+            assertEquals(ExportMethod.ORIGINAL_COPY, report?.method)
+            MediaReader.validateExport(context, result, 16_000L, true)
+            checkNotNull(context.contentResolver.openInputStream(result)).use { input ->
+                File(evidence, "joined.mp4").outputStream().use { input.copyTo(it) }
+            }
+            files.forEachIndexed { i, input -> assertArrayEquals(original[i], input.readBytes()) }
+        } finally {
+            context.contentResolver.delete(result, null, null)
+        }
+        val incompatible = timeline.copy(clips = listOf(timeline.clips.first(),
+            timeline.clips.last().copy(uri = Uri.fromFile(source("rotated")).toString())))
+        assertFalse(ExportPlanner.analyze(context, incompatible, SaveDateMode.CURRENT).fastAvailable)
+        assertFalse(ExportPlanner.analyze(context, timeline.copy(clips = listOf(
+            timeline.clips.first().copy(startMs = 500L), timeline.clips.last())), SaveDateMode.CURRENT).fastAvailable)
+    }
+
+    @Test fun hdrRefusesUnverifiedFallbackInEveryClip(): Unit = runBlocking {
+        val clips = listOf("keyframes", "pq").mapIndexed { i, name ->
+            VideoClip(i + 1L, Uri.fromFile(source(name)).toString(), 8000L, hasAudio = true)
+        }
+        val failure = runCatching { PlatformCut.checkFallback(context, EditTimeline(clips)) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException && failure.message.orEmpty().contains("HDR"))
+        val metadataOnly = android.media.MediaFormat.createVideoFormat("video/hevc", 320, 240)
+        metadataOnly.setByteBuffer(android.media.MediaFormat.KEY_HDR_STATIC_INFO, java.nio.ByteBuffer.allocate(25))
+        assertTrue(PlatformCut.hasHdrSignal(metadataOnly))
+    }
+
     @Test fun rotatedVideoRetainsNativePath(): Unit = runBlocking {
         val result = trim(Uri.fromFile(source("rotated")), 3000L, 7500L, "rotated")
         assertFalse(result.independent)

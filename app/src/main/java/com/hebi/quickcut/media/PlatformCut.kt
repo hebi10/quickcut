@@ -5,6 +5,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import com.hebi.quickcut.editor.EditTimeline
 import com.hebi.quickcut.editor.VideoClip
 import java.io.File
 import java.util.UUID
@@ -59,7 +60,8 @@ internal object PlatformCut {
                 currentCoroutineContext().ensureActive()
             }
             if (destination.exists() || !staging.renameTo(destination)) return null
-            NativeSmartCutResult(counts.copied.toLong(), counts.encoded.toLong(), independent = true)
+            NativeSmartCutResult(counts.copied.toLong(), counts.encoded.toLong(),
+                independent = true, audioCopied = counts.audioCopied)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -118,25 +120,30 @@ internal object PlatformCut {
         return remainder <= 60 || remainder >= 999_940
     }
 
-    /** Called only after both exact paths declined or output validation failed. */
-    suspend fun checkFallback(context: Context, clip: VideoClip) = withContext(Dispatchers.IO) {
-        val reader = MediaExtractor()
-        try {
-            reader.setDataSource(context, Uri.parse(clip.uri), null)
-            for (i in 0 until reader.trackCount) {
-                val track = reader.getTrackFormat(i)
-                val mime = track.getString(MediaFormat.KEY_MIME) ?: continue
-                if (!mime.startsWith("video/")) continue
-                val transfer = track.getInteger(MediaFormat.KEY_COLOR_TRANSFER, 0)
-                check(mime != MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION &&
-                    transfer != MediaFormat.COLOR_TRANSFER_ST2084 && transfer != MediaFormat.COLOR_TRANSFER_HLG &&
-                    !track.containsKey(MediaFormat.KEY_HDR_STATIC_INFO) &&
-                    !track.containsKey(MediaFormat.KEY_HDR10_PLUS_INFO)) {
-                    "HDR을 유지할 수 없어 저장을 중단했습니다. 키프레임에 맞춰 다시 선택해 주세요."
+    internal fun hasHdrSignal(track: MediaFormat): Boolean {
+        val transfer = track.getInteger(MediaFormat.KEY_COLOR_TRANSFER, 0)
+        return track.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION ||
+            transfer == MediaFormat.COLOR_TRANSFER_ST2084 || transfer == MediaFormat.COLOR_TRANSFER_HLG ||
+            track.containsKey(MediaFormat.KEY_HDR_STATIC_INFO) || track.containsKey(MediaFormat.KEY_HDR10_PLUS_INFO)
+    }
+
+    /** A generic recomposition cannot promise to retain the source HDR metadata. */
+    suspend fun checkFallback(context: Context, timeline: EditTimeline) = withContext(Dispatchers.IO) {
+        for (clip in timeline.clips.distinctBy { it.uri }) {
+            currentCoroutineContext().ensureActive()
+            val reader = MediaExtractor()
+            try {
+                reader.setDataSource(context, Uri.parse(clip.uri), null)
+                for (i in 0 until reader.trackCount) {
+                    val track = reader.getTrackFormat(i)
+                    if (track.getString(MediaFormat.KEY_MIME)?.startsWith("video/") != true) continue
+                    check(!hasHdrSignal(track)) {
+                        "HDR을 유지할 수 없어 저장을 중단했습니다. 효과 없이 한 영상의 키프레임에 맞춰 다시 선택해 주세요."
+                    }
                 }
+            } finally {
+                reader.release()
             }
-        } finally {
-            reader.release()
         }
     }
 }

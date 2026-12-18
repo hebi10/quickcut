@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.net.Uri
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.lifecycle.ViewModelStore
@@ -22,6 +23,7 @@ import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.settings.QuickCutSettings
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -68,7 +70,9 @@ class BatchPublicationInstrumentedTest {
         val base = File.createTempFile("batch_publication_journal_", ".json", context.cacheDir).apply { delete() }
         var failWrites = true
         var injectedFailures = 0
+        val mainThreadSyncs = AtomicInteger()
         val store = BatchSessionStore(base, sync = { stream ->
+            if (Looper.myLooper() == Looper.getMainLooper()) mainThreadSyncs.incrementAndGet()
             val atBoundary = if (afterPublication) provider.published.isNotEmpty()
                 else provider.outputs.isNotEmpty() && provider.published.isEmpty()
             if (failWrites && atBoundary && (!failOnce || injectedFailures == 0)) {
@@ -92,6 +96,8 @@ class BatchPublicationInstrumentedTest {
             withContext(Dispatchers.Main) { model.start(application) }
             withTimeout(150_000L) { while (model.runState != BatchRunState.FINISHED) delay(50L) }
             assertTrue("Fault must be reached at the requested journal boundary", injectedFailures > 0)
+            assertEquals("Even failed publication must not sync the journal on the UI thread", 0,
+                mainThreadSyncs.get())
             assertTrue(inputs.all(File::exists))
             assertEquals(sourceLengths, inputs.map(File::length))
             assertTrue("Unrecorded completion must never permit source deletion", model.originalCandidates.isEmpty())
@@ -139,6 +145,13 @@ class BatchPublicationInstrumentedTest {
             withContext(Dispatchers.Main) { model.start(application, retryOnly = true) }
             withTimeout(150_000L) { while (model.runState != BatchRunState.FINISHED) delay(50L) }
             assertEquals("Only the remaining source may export after explicit recovery", 2, provider.outputs.size)
+            assertEquals("Final batch status must be durable before the queue unlocks",
+                BatchRunState.FINISHED, store.load()!!.runState)
+            val retried = store.load()!!.files.last()
+            assertEquals(BatchFileStatus.SAVED, retried.status)
+            assertNotNull(retried.diagnosticId)
+            assertNotNull(retried.exportReport)
+            assertEquals(0, mainThreadSyncs.get())
             assertEquals(output.toString(), model.files.first().savedOutputUri)
             assertTrue(inputs.all(File::exists))
         } finally {

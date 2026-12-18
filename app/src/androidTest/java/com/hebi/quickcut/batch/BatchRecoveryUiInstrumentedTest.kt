@@ -60,14 +60,14 @@ class BatchRecoveryUiInstrumentedTest {
             vm.clearNotification()
         }
         compose.onNodeWithText("일괄 저장").assertIsNotEnabled()
-        compose.onNodeWithTag("journal-archive-request").performClick()
+        compose.onNodeWithTag("journal-archive-request").performScrollTo().performClick()
         compose.onNodeWithTag("journal-archive-cancel").performClick()
         compose.runOnIdle {
             check(vm.hasUnresolvedRecovery)
             check(file.readText() == "{truncated")
         }
         val before = context.filesDir.list().orEmpty().toSet()
-        compose.onNodeWithTag("journal-archive-request").performClick()
+        compose.onNodeWithTag("journal-archive-request").performScrollTo().performClick()
         compose.onNodeWithTag("journal-archive-confirm").performClick()
         compose.waitUntil(10_000L) { !vm.isRecovering && !vm.hasUnresolvedRecovery }
         val archive = context.filesDir.listFiles().orEmpty().single {

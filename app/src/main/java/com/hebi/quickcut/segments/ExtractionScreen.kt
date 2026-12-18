@@ -3,10 +3,10 @@ package com.hebi.quickcut.segments
 import com.hebi.quickcut.ui.fastCutSuggestionText
 import com.hebi.quickcut.ui.CutIcons
 import com.hebi.quickcut.ui.FirstVisitGuideBanner
-import android.content.ActivityNotFoundException
-import android.content.Intent
+import android.app.NotificationManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -46,9 +46,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,12 +69,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.hebi.quickcut.editor.TrimInput
 import com.hebi.quickcut.editor.formatTime
+import com.hebi.quickcut.export.ExportWorkMonitor
 import com.hebi.quickcut.ui.ClipThumbnail
 import com.hebi.quickcut.ui.CutSmallShape
 import com.hebi.quickcut.ui.preciseTime
@@ -97,8 +101,16 @@ fun ExtractionScreen(
 ) {
     val palette = LocalCutPalette.current
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val session = model.session
     val selected = model.selected
+    val draft = if (session != null && selected != null) {
+        rememberRangeDraft(session.sourceUri, selected.range)
+    } else null
+    val pendingInput = draft?.hasChanges == true
+    val canSwitch = !model.busy && !pendingInput && draft?.slider == null
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    val leave: () -> Unit = { if (pendingInput) confirmDiscard = true else onBack() }
     var confirmInterruptedJournalReset by remember { mutableStateOf(false) }
     val player = remember(context) { ExoPlayer.Builder(context.applicationContext).build() }
 
@@ -124,7 +136,7 @@ fun ExtractionScreen(
         }
     }
     LaunchedEffect(model.busy) { if (model.busy) player.pause() }
-    BackHandler(enabled = model.busy) { }
+    BackHandler(enabled = model.busy || pendingInput) { if (!model.busy) leave() }
 
     Column(
         Modifier.fillMaxSize().background(palette.background)
@@ -138,7 +150,7 @@ fun ExtractionScreen(
                     Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    IconButton(onClick = onBack, enabled = !model.busy) {
+                    IconButton(onClick = leave, enabled = !model.busy) {
                         Icon(CutIcons.Back, contentDescription = "뒤로가기")
                     }
                     Column(Modifier.weight(1f)) {
@@ -154,14 +166,14 @@ fun ExtractionScreen(
                         Icon(CutIcons.Info, contentDescription = "여러 구간 추출 사용법")
                     }
                     if (!compactHeader) {
-                        OutlinedButton(onClick = onSelectVideo, enabled = !model.busy && !model.blocked,
+                        OutlinedButton(onClick = onSelectVideo, enabled = canSwitch && !model.blocked,
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("영상 선택") }
                     }
                 }
                 if (compactHeader) {
                     Text("한 영상의 원하는 장면을 개별 MP4로 저장",
                         style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
-                    OutlinedButton(onClick = onSelectVideo, enabled = !model.busy && !model.blocked,
+                    OutlinedButton(onClick = onSelectVideo, enabled = canSwitch && !model.blocked,
                         modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)) { Text("영상 선택") }
                 }
             }
@@ -195,9 +207,6 @@ fun ExtractionScreen(
                 }
             }
         } else {
-            val draft = remember(session.sourceUri, selected?.range) {
-                selected?.let { ExtractionRangeDraft(it.range) }
-            }
             val savedCount = session.items.count { it.status == ExtractionStatus.SAVED }
             val remaining = session.items.size - savedCount
             val pendingCount = session.items.count {
@@ -223,7 +232,7 @@ fun ExtractionScreen(
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             ExtractionRangeEditor(model, selected, draft)
-                            ExtractionRows(model)
+                            ExtractionRows(model, canSwitch)
                         }
                     }
                 } else {
@@ -240,7 +249,7 @@ fun ExtractionScreen(
                             ExtractionPlayer(player)
                         }
                         ExtractionRangeEditor(model, selected, draft)
-                        ExtractionRows(model)
+                        ExtractionRows(model, canSwitch)
                     }
                 }
             }
@@ -260,6 +269,10 @@ fun ExtractionScreen(
                 }
             }
             if (model.exporting) {
+                val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+                val notificationsEnabled = remember(context, lifecycleState) {
+                    context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+                }
                 Text("${model.activeIndex}/${session.items.size} · ${model.currentStage.label}",
                     color = palette.primaryText)
                 if (model.progressPercent != null) {
@@ -271,6 +284,7 @@ fun ExtractionScreen(
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 Text(if (model.finalizing) "완료 파일 확인 중에는 취소할 수 없습니다."
+                    else if (!notificationsEnabled) "알림이 꺼져 있습니다. 저장은 계속되며 이 화면에서 중단할 수 있습니다."
                     else "완료된 파일은 보존되며 현재 작업은 취소할 수 있습니다.",
                     color = palette.secondaryText,
                     style = MaterialTheme.typography.bodySmall)
@@ -284,15 +298,17 @@ fun ExtractionScreen(
                         Text("저장 결과 다시 확인")
                     }
                 }
-                val pendingInput = draft != null && !draft.range.matchesInput(draft.startText, draft.endText)
                 if (pendingInput) {
-                    Text("입력한 시간을 확인하고 ‘구간 적용’을 눌러 주세요.",
+                    Text("다른 구간을 선택하거나 저장하려면 입력한 시간을 적용하거나 되돌려 주세요.",
                         color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
                 }
                 Button(
-                    onClick = model::inspectBeforeSave,
-                    enabled = !model.busy && !model.blocked && !pendingInput && draft?.slider == null &&
-                        pendingCount > 0,
+                    onClick = {
+                        // The export itself uses the application, so request from the visible host only.
+                        activity?.let(ExportWorkMonitor::requestNotification)
+                        model.inspectBeforeSave()
+                    },
+                    enabled = canSwitch && !model.blocked && pendingCount > 0,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     shape = CutShape,
                 ) {
@@ -304,6 +320,41 @@ fun ExtractionScreen(
                 }
             }
         }
+    }
+
+    if (confirmDiscard && pendingInput) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("입력한 시간을 적용하지 않고 나갈까요?") },
+            text = { Text("마지막으로 적용한 구간은 유지됩니다.") },
+            confirmButton = {
+                TextButton(onClick = { confirmDiscard = false; onBack() }) { Text("나가기") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) { Text("계속 편집") }
+            },
+            containerColor = palette.panel,
+        )
+    }
+
+    model.pendingReplacement?.let { uri ->
+        val restart = uri.toString() == session?.sourceUri
+        AlertDialog(
+            onDismissRequest = model::cancelReplacement,
+            title = { Text(if (restart) "같은 영상으로 다시 시작할까요?" else "다른 영상을 열까요?") },
+            text = {
+                Text(if (restart) "저장한 구간 목록을 비우고 다시 편집합니다. 원본 영상과 저장한 MP4는 유지됩니다."
+                    else "새 영상을 열면 지금 편집하는 구간과 재시도 기록이 사라집니다. " +
+                        "원본 영상과 이미 저장한 MP4는 유지됩니다.")
+            },
+            confirmButton = {
+                TextButton(onClick = model::confirmReplacement) { Text(if (restart) "새로 시작" else "새 영상 열기") }
+            },
+            dismissButton = {
+                TextButton(onClick = model::cancelReplacement) { Text("기존 구간 유지") }
+            },
+            containerColor = palette.panel,
+        )
     }
 
     if (model.requiresReencodeApproval) {
@@ -400,6 +451,29 @@ private class ExtractionRangeDraft(val range: ExtractionRange) {
     var startText by mutableStateOf(TrimInput.secondsText(range.startMs))
     var endText by mutableStateOf(TrimInput.secondsText(range.endMs))
     var slider by mutableStateOf<ClosedFloatingPointRange<Float>?>(null)
+    val hasChanges get() = !range.matchesInput(startText, endText)
+
+    fun reset() {
+        startText = TrimInput.secondsText(range.startMs)
+        endText = TrimInput.secondsText(range.endMs)
+    }
+}
+
+@Composable
+private fun rememberRangeDraft(source: String, range: ExtractionRange): ExtractionRangeDraft {
+    val saver = remember(source, range) {
+        val key = listOf(source, range.id.toString(), range.startMs.toString(), range.endMs.toString())
+        listSaver<ExtractionRangeDraft, String>(
+            save = { key + listOf(it.startText, it.endText) },
+            restore = { values ->
+                if (values.size != 6 || values.take(4) != key) null else ExtractionRangeDraft(range).apply {
+                    startText = values[4]
+                    endText = values[5]
+                }
+            },
+        )
+    }
+    return rememberSaveable(source, range, saver = saver) { ExtractionRangeDraft(range) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -456,7 +530,7 @@ private fun ExtractionRangeEditor(
                     }
                 },
                 valueRange = 0f..session.durationMs.toFloat(),
-                enabled = canEdit,
+                enabled = canEdit && !draft.hasChanges,
             )
             TextButton(
                 onClick = { showManualInputs = !showManualInputs },
@@ -497,6 +571,12 @@ private fun ExtractionRangeEditor(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text("구간 적용") }
             }
+            if (draft.hasChanges) {
+                TextButton(onClick = draft::reset, enabled = canEdit,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("입력 되돌리기")
+                }
+            }
         }
     }
 }
@@ -521,7 +601,7 @@ private fun ExtractionTimeInput(
 }
 
 @Composable
-private fun ExtractionRows(model: ExtractionViewModel) {
+private fun ExtractionRows(model: ExtractionViewModel, canSwitch: Boolean) {
     val palette = LocalCutPalette.current
     val session = model.session ?: return
     Column(
@@ -535,7 +615,7 @@ private fun ExtractionRows(model: ExtractionViewModel) {
                 color = palette.secondaryText, style = MaterialTheme.typography.bodyMedium)
         }
         session.items.forEachIndexed { index, item ->
-            ExtractionRow(model, session, item, index)
+            ExtractionRow(model, session, item, index, canSwitch)
         }
         OutlinedButton(
             onClick = {
@@ -543,7 +623,7 @@ private fun ExtractionRows(model: ExtractionViewModel) {
                     .coerceAtMost(session.durationMs - TrimInput.MIN_DURATION_MS)
                 model.addSegment(suggestedStart)
             },
-            enabled = !model.busy && !model.blocked &&
+            enabled = canSwitch && !model.blocked &&
                 session.items.size < ExtractionPlanner.MAX_SEGMENTS,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         ) {
@@ -563,6 +643,7 @@ private fun ExtractionRow(
     session: ExtractionSession,
     item: ExtractionItem,
     index: Int,
+    canSwitch: Boolean,
 ) {
     val palette = LocalCutPalette.current
     val context = LocalContext.current
@@ -576,7 +657,7 @@ private fun ExtractionRow(
         shape = CutShape,
         color = if (active) palette.accentMuted else palette.surface,
         border = BorderStroke(1.dp, if (active) palette.accent else palette.border),
-        enabled = !model.busy,
+        enabled = canSwitch,
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -604,21 +685,11 @@ private fun ExtractionRow(
                         color = palette.primaryText, style = MaterialTheme.typography.bodySmall)
                 }
                 if (item.status == ExtractionStatus.SAVED && item.outputUri != null) {
-                    TextButton(onClick = {
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(Uri.parse(item.outputUri), "video/mp4")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            })
-                        } catch (_: ActivityNotFoundException) {
-                            model.dismissNotice()
-                        } catch (_: SecurityException) {
-                            model.recoverOutputs()
-                        }
-                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("열기") }
+                    TextButton(onClick = { model.openResult(context, item.outputUri) },
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("열기") }
                 } else if (canRemove) {
                     IconButton(onClick = { model.removeSegment(item.range.id) },
-                        enabled = !model.busy && !model.blocked,
+                        enabled = canSwitch && !model.blocked,
                         modifier = Modifier.size(48.dp)) {
                         Icon(CutIcons.Delete, contentDescription = "구간 ${index + 1} 제거",
                             tint = palette.secondaryText)

@@ -1,5 +1,9 @@
 package com.hebi.quickcut.segments
 
+import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.ContextWrapper
+import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -10,7 +14,11 @@ import com.hebi.quickcut.media.OutputCleanupException
 import com.hebi.quickcut.media.VideoExporter
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -29,6 +37,7 @@ class Stage14MultiSegmentExportInstrumentedTest {
             source.outputStream().use { output -> input.copyTo(output) }
         }
         val outputs = mutableListOf<Uri>()
+        val journal = ExtractionSessionStore(context, "stage14_restart_test.json")
         try {
             val sourceUri = Uri.fromFile(source)
             val metadata = MediaReader.metadata(context, sourceUri)
@@ -63,8 +72,39 @@ class Stage14MultiSegmentExportInstrumentedTest {
             }
             assertEquals(3, outputs.size)
             assertEquals(3, outputs.map { it.toString() }.distinct().size)
+            // Reopening a completed source allows a deliberate restart without removing its MP4s.
+            val completed = ExtractionSession(
+                sourceUri.toString(), source.name, metadata.durationMs, metadata.hasAudio,
+                ranges.mapIndexed { index, range ->
+                    ExtractionItem(range, ExtractionStatus.SAVED, outputs[index].toString())
+                },
+            )
+            journal.save(completed)
+            withContext(Dispatchers.Main) {
+                val model = ExtractionViewModel(context.applicationContext as Application, journal)
+                withTimeout(20_000L) { while (model.recovering) delay(25) }
+                assertEquals(completed, model.session)
+                val noPlayer = object : ContextWrapper(context) {
+                    override fun startActivity(intent: Intent) { throw ActivityNotFoundException() }
+                }
+                model.openResult(noPlayer, outputs.first().toString())
+                assertTrue(model.notice?.contains("앱") == true)
+                model.dismissNotice()
+                model.importVideo(context, sourceUri)
+                assertEquals(sourceUri, model.pendingReplacement)
+                model.cancelReplacement()
+                assertEquals(completed, model.session)
+                model.importVideo(context, sourceUri)
+                model.confirmReplacement()
+                withTimeout(15_000L) { while (model.importing) delay(25) }
+                assertEquals(ExtractionStatus.WAITING, model.session?.items?.single()?.status)
+            }
+            outputs.forEach { output ->
+                assertTrue(MediaReader.validateExport(context, output, step, metadata.hasAudio).durationMs > 0L)
+            }
             assertFalse(source.length() == 0L)
         } finally {
+            journal.clear()
             outputs.forEach { context.contentResolver.delete(it, null, null) }
             source.delete()
         }

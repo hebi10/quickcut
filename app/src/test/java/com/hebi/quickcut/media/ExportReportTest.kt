@@ -8,6 +8,15 @@ import org.junit.Test
 
 @OptIn(UnstableApi::class)
 class ExportReportTest {
+    @Test fun independentCopyPreservesObservedAacProcessing() {
+        val copied = NativeSmartCutResult(96, 0, independent = true, audioCopied = true)
+        assertEquals(ExportMethod.ORIGINAL_COPY, copied.method(expectAudio = true))
+        assertEquals(ExportMethod.AUDIO_REENCODE, copied.copy(audioCopied = false).method(true))
+        assertEquals(ExportMethod.PARTIAL_REENCODE, copied.copy(encodedPackets = 1).method(true))
+        assertEquals(ExportMethod.ORIGINAL_COPY, copied.copy(audioCopied = false).method(false))
+        assertEquals(ExportMethod.AUDIO_REENCODE, NativeSmartCutResult(96, 0).method(true))
+    }
+
     @Test
     fun copiedVideoWithEncodedAudioMustNotBeReportedAsAllOriginalCopy() {
         assertEquals(ExportMethod.AUDIO_REENCODE, ExportReportMapper.method(

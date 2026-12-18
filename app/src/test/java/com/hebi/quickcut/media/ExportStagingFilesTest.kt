@@ -7,6 +7,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExportStagingFilesTest {
+    @Test fun removesOnlyInterruptedEdgeCutsWithOwnedNames() = withDirectory { directory ->
+        val edge = File(directory, "quickcut_edge_12345678-1234-1234-1234-123456789abc.mp4")
+        val other = File(directory, "quickcut_edge_original.mp4")
+        edge.writeText("partial")
+        other.writeText("keep")
+        ExportStagingFiles.cleanup(directory)
+        assertFalse(edge.exists())
+        assertTrue(other.readText() == "keep")
+    }
+
     @Test fun removesInterruptedOwnedOutputsBeforeAnotherExport() = withDirectory { directory ->
         val stale = File(directory, "quickcut_12345678-1234-1234-1234-123456789abc.mp4").apply { writeText("partial") }
         ExportStagingFiles.cleanup(directory)

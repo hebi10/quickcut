@@ -60,10 +60,24 @@ class BatchRecoveryUiInstrumentedTest {
             vm.clearNotification()
         }
         compose.onNodeWithText("일괄 저장").assertIsNotEnabled()
-        // A user-fixed/removed journal can be rechecked through the same visible control.
-        BatchSessionStore(context).clear()
-        compose.onNodeWithTag("batch-recovery-retry").performClick()
+        compose.onNodeWithTag("journal-archive-request").performScrollTo().performClick()
+        compose.onNodeWithTag("journal-archive-cancel").performClick()
+        compose.runOnIdle {
+            check(vm.hasUnresolvedRecovery)
+            check(file.readText() == "{truncated")
+        }
+        val before = context.filesDir.list().orEmpty().toSet()
+        compose.onNodeWithTag("journal-archive-request").performScrollTo().performClick()
+        compose.onNodeWithTag("journal-archive-confirm").performClick()
         compose.waitUntil(10_000L) { !vm.isRecovering && !vm.hasUnresolvedRecovery }
+        val archive = context.filesDir.listFiles().orEmpty().single {
+            it.name !in before && it.name.startsWith(file.name + ".damaged-")
+        }
+        try {
+            check(archive.readText() == "{truncated")
+            check(vm.files.isEmpty() && vm.originalCandidates.isEmpty())
+            check(!file.exists())
+        } finally { archive.delete() }
         compose.runOnIdle { vm.clearNotification() }
         compose.onNodeWithTag("batch-recovery-retry").assertDoesNotExist()
         checkUnavailableSourceAfterImport(vm)

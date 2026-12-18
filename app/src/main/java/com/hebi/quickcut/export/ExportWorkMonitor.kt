@@ -97,14 +97,19 @@ object ExportWorkMonitor {
         isRunning = false
     }
 
-    private fun requestNotification(context: Context) {
+    internal fun requestNotification(context: Context) {
         if (Build.VERSION.SDK_INT < 33 || context !is Activity ||
+            context.isFinishing || context.isDestroyed ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         ) return
         val preferences = context.getSharedPreferences("quickcut_notification", Context.MODE_PRIVATE)
         if (!preferences.getBoolean("requested", false)) {
-            preferences.edit().putBoolean("requested", true).apply()
-            context.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 110)
+            try {
+                context.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 110)
+                preferences.edit().putBoolean("requested", true).apply()
+            } catch (_: RuntimeException) {
+                // A disappearing host may reject the request. Never gate saving on this permission.
+            }
         }
     }
 }

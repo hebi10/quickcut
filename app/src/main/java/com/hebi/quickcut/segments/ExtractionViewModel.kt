@@ -1,6 +1,7 @@
 package com.hebi.quickcut.segments
 
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -56,6 +57,8 @@ class ExtractionViewModel(
         private set
     var selectedId by mutableStateOf<Long?>(null)
         private set
+    internal var pendingReplacement by mutableStateOf<Uri?>(null)
+        private set
     var importing by mutableStateOf(false)
         private set
     var recovering by mutableStateOf(false)
@@ -110,21 +113,70 @@ class ExtractionViewModel(
     }
 
     fun dismissNotice() { notice = null }
+
+    internal fun openResult(context: Context, outputUri: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.parse(outputUri), "video/mp4")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        } catch (_: ActivityNotFoundException) {
+            notice = "영상을 열 수 있는 앱을 찾을 수 없습니다. 저장된 파일은 갤러리에서 확인해 주세요."
+        } catch (_: SecurityException) {
+            notice = "저장한 영상을 열 수 없어 파일 접근 상태를 다시 확인합니다."
+            recoverOutputs()
+        }
+    }
+
     fun selectRange(id: Long) {
         if (!busy && session?.items?.any { it.range.id == id } == true) selectedId = id
     }
 
     fun importVideo(context: Context, uri: Uri) {
-        if (busy || ExportWorkMonitor.isRunning || blocked) {
+        if (busy || ExportWorkMonitor.isRunning || blocked || pendingReplacement != null) {
             notice = "저장 중이거나 확인되지 않은 결과가 있습니다. 먼저 현재 작업을 확인해 주세요."
             return
         }
+        val current = session
+        if (current != null) {
+            val sameSource = current.sourceUri == uri.toString()
+            val unfinished = current.items.any { it.status != ExtractionStatus.SAVED }
+            if (sameSource && unfinished) {
+                retainSourceAccess(context, uri)
+                notice = "같은 영상을 선택해 기존 구간과 저장 기록을 유지했습니다."
+                return
+            }
+            if (sameSource || unfinished) {
+                pendingReplacement = uri
+                return
+            }
+        }
+        loadVideo(context.applicationContext, uri)
+    }
+
+    internal fun cancelReplacement() { pendingReplacement = null }
+
+    internal fun confirmReplacement() {
+        val uri = pendingReplacement ?: return
+        pendingReplacement = null
+        if (busy || ExportWorkMonitor.isRunning || blocked) {
+            notice = "현재 작업을 확인한 뒤 새 영상을 다시 선택해 주세요."
+            return
+        }
+        loadVideo(app, uri)
+    }
+
+    private fun retainSourceAccess(context: Context, uri: Uri) {
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    private fun loadVideo(context: Context, uri: Uri) {
         importing = true
         viewModelScope.launch {
             try {
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
+                retainSourceAccess(context, uri)
                 val data = withContext(Dispatchers.IO) {
                     val metadata = MediaReader.metadata(context.applicationContext, uri)
                     val name = runCatching {
@@ -144,6 +196,7 @@ class ExtractionViewModel(
                     items = ExtractionPlanner.initial(data.second.durationMs).map(::ExtractionItem),
                 )
                 persist(newSession)
+                invalidateReview()
                 selectedId = newSession.items.first().range.id
                 notice = null
             } catch (error: Exception) {

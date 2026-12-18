@@ -23,7 +23,7 @@ android {
         targetSdk = 36
         // The override is only for the emulator's older-version installation fixture.
         versionCode = providers.gradleProperty("quickcutTestVersionCode").orNull?.toInt() ?: 28
-        versionName = "0.4.23"
+        versionName = "0.4.24"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

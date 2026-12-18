@@ -81,6 +81,7 @@ import com.hebi.quickcut.editor.EditTimeline
 import com.hebi.quickcut.editor.TrimInput
 import com.hebi.quickcut.editor.OriginalAction
 import com.hebi.quickcut.editor.OriginalActionStatus
+import com.hebi.quickcut.export.DamagedJournal
 import com.hebi.quickcut.export.ExportWorkMonitor
 import com.hebi.quickcut.media.OriginalMediaActions
 import com.hebi.quickcut.media.SaveDateMode
@@ -92,11 +93,47 @@ import com.hebi.quickcut.media.MediaOperationDiagnostics
 import com.hebi.quickcut.settings.QuickCutSettings
 import com.hebi.quickcut.settings.QuickCutThemeMode
 import com.hebi.quickcut.settings.QuickTrimSettings
+import com.hebi.quickcut.update.ProductionUpdate
+import com.hebi.quickcut.update.availableProductionUpdate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.hebi.quickcut.editor.QuickCutPage
+
+@Composable
+internal fun DamagedJournalAction(record: DamagedJournal, onConfirm: (DamagedJournal) -> Unit) {
+    var confirming by remember(record) { mutableStateOf(false) }
+    TextButton(onClick = { confirming = true },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("journal-archive-request")) {
+        Text("손상된 기록 따로 보관")
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { QuickCutDialogHeading("손상된 저장 기록을 따로 보관할까요?") },
+            text = {
+                Text("이 기록은 앱 안에 보관되며 이전 저장 작업은 자동으로 복구할 수 없습니다. " +
+                    "원본 영상과 갤러리의 저장본은 그대로 유지됩니다. " +
+                    "중복 저장을 피하려면 새 작업 전에 갤러리를 확인해 주세요.",
+                    modifier = Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = {
+                Button(onClick = { confirming = false; onConfirm(record) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("journal-archive-confirm"),
+                    shape = CutShape) { Text("따로 보관하고 계속") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("journal-archive-cancel")) {
+                    Text("취소")
+                }
+            },
+            containerColor = LocalCutPalette.current.panel,
+            shape = CutDialogShape,
+        )
+    }
+}
 
 @Composable
 fun QuickCutApp(
@@ -279,6 +316,9 @@ fun QuickCutApp(
         else -> model.page.name
     }
     var previousGuideRoute by remember { mutableStateOf(guideRoute) }
+    val recoveryVisible = model.isRecoveringExport || model.exportRecoveryNotice?.let {
+        model.hasUnresolvedExport || it != dismissedRecoveryNotice
+    } == true
     LaunchedEffect(guideRoute) {
         if (previousGuideRoute != guideRoute) {
             activeGuide = null
@@ -445,6 +485,18 @@ fun QuickCutApp(
             )
         } else when (model.page) {
             QuickCutPage.PICKER -> StartScreen(
+                checkForUpdate = if (
+                    !ExportWorkMonitor.isRunning && !recoveryVisible && !model.hasUnresolvedExport &&
+                    model.restoreRecoveryNotice == null && !confirmUnreadableSessionReset &&
+                    !batchModel.isRunning && !batchModel.isRecovering && !batchModel.isImporting &&
+                    !batchModel.hasUnresolvedRecovery && !extractionModel.busy && !extractionModel.blocked &&
+                    activeGuide == null && model.pendingDraftReplacement == null &&
+                    model.errorMessage == null && !model.showExitConfirmation && !showProjectSave &&
+                    !showLicenses && !showLastSettings && !showSaveOptions && pendingOriginalAction == null &&
+                    !inspectingExport && exportReview == null
+                ) {
+                    { availableProductionUpdate(context.applicationContext) }
+                } else null,
                 onQuick = { quickPicker.launch(arrayOf("video/*")) },
                 onSelect = { picker.launch(arrayOf("video/*")) },
                 onBatch = {
@@ -563,9 +615,7 @@ fun QuickCutApp(
     if (showLicenses) OpenSourceLicensesDialog(onDismiss = { showLicenses = false })
 
     // Live export rollback already owns the screen until its cleanup completes.
-    if (!ExportWorkMonitor.isRunning && (model.isRecoveringExport || model.exportRecoveryNotice?.let {
-            model.hasUnresolvedExport || it != dismissedRecoveryNotice
-        } == true)) {
+    if (!ExportWorkMonitor.isRunning && recoveryVisible) {
         var confirmSetAside by remember(model.canSetAsideFirstWrite) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = {
@@ -593,6 +643,9 @@ fun QuickCutApp(
                         color = palette.secondaryText,
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    if (!model.isRecoveringExport) {
+                        model.damagedJournal?.let { DamagedJournalAction(it, model::archiveDamagedJournal) }
+                    }
                     if (model.canSetAsideFirstWrite && !model.isRecoveringExport) {
                         if (confirmSetAside) {
                             Text("갤러리 파일을 만들기 전 중단된 첫 기록만 따로 보관합니다. 원본 영상과 편집 기록은 그대로 둡니다.")
@@ -808,6 +861,7 @@ fun QuickCutApp(
 
 @Composable
 private fun StartScreen(
+    checkForUpdate: (suspend () -> ProductionUpdate)?,
     onQuick: () -> Unit,
     onSelect: () -> Unit,
     onBatch: () -> Unit,
@@ -827,6 +881,7 @@ private fun StartScreen(
     onHelp: (String) -> Unit = {},
 ) {
     StudioStartScreen(
+        checkForUpdate = checkForUpdate,
         onQuick = onQuick, onSelect = onSelect, onBatch = onBatch,
         onExtraction = onExtraction,
         canRestore = canRestore, onRestore = onRestore,

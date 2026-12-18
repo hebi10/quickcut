@@ -2,6 +2,7 @@ package com.hebi.quickcut.batch
 
 import android.content.Context
 import android.util.AtomicFile
+import com.hebi.quickcut.export.DamagedJournal
 import com.hebi.quickcut.media.OriginalTimestamp
 import com.hebi.quickcut.media.SaveDateMode
 import com.hebi.quickcut.media.ExportMethod
@@ -38,8 +39,17 @@ class BatchSessionStore internal constructor(
     fun load(): BatchSessionSnapshot? {
         if (!hasRecord()) return null
         // Corruption, denied reads and interrupted first writes must retain the journal.
+        return decode(file.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() })
+    }
 
-        val data = JSONObject(file.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() })
+    @Synchronized
+    internal fun damagedJournal(): DamagedJournal? = DamagedJournal.inspect(base, ::decode)
+
+    @Synchronized
+    internal fun archiveDamagedJournal(candidate: DamagedJournal) = candidate.archive(base, ::decode)
+
+    private fun decode(text: String): BatchSessionSnapshot {
+        val data = JSONObject(text)
         require(data.getInt("schemaVersion") == 1)
         val rows = data.getJSONArray("files")
         require(rows.length() in 1..250)

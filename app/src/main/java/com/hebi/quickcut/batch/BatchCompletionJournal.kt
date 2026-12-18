@@ -7,7 +7,7 @@ internal class BatchCompletionJournal {
     var requiresRecovery: Boolean = false
         private set
 
-    fun record(persist: () -> Unit): Boolean = try {
+    suspend fun record(persist: suspend () -> Unit): Boolean = try {
         persist()
         true
     } catch (cancelled: CancellationException) {

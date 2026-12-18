@@ -31,8 +31,8 @@ class GalleryWriter(private val context: Context) {
         expectedDurationMs: Long? = null,
         expectAudio: Boolean? = null,
         onFinalizing: () -> Unit = {},
-        onOutputCreated: (Uri) -> Unit = {},
-        onCommitted: (Uri) -> Unit = {},
+        onOutputCreated: suspend (Uri) -> Unit = {},
+        onCommitted: suspend (Uri) -> Unit = {},
         onValidating: () -> Unit = {},
     ): Uri {
         withContext(Dispatchers.IO) {
@@ -82,8 +82,8 @@ class GalleryWriter(private val context: Context) {
         writer: suspend (FileDescriptor) -> Unit,
         onFinalizing: () -> Unit,
         estimatedOutputBytes: Long? = null,
-        onOutputCreated: (Uri) -> Unit = {},
-        onCommitted: (Uri) -> Unit = {},
+        onOutputCreated: suspend (Uri) -> Unit = {},
+        onCommitted: suspend (Uri) -> Unit = {},
         onValidating: () -> Unit = {},
     ): Uri = saveDirectDescriptor(
         outputBaseName, expectedDurationMs, expectAudio,
@@ -102,8 +102,8 @@ class GalleryWriter(private val context: Context) {
         writer: suspend (ParcelFileDescriptor) -> Unit,
         onFinalizing: () -> Unit,
         estimatedOutputBytes: Long? = null,
-        onOutputCreated: (Uri) -> Unit = {},
-        onCommitted: (Uri) -> Unit = {},
+        onOutputCreated: suspend (Uri) -> Unit = {},
+        onCommitted: suspend (Uri) -> Unit = {},
         onValidating: () -> Unit = {},
         originalTimestampMs: Long? = null,
     ): Uri = saveLazyDescriptor(
@@ -124,8 +124,8 @@ class GalleryWriter(private val context: Context) {
         writer: suspend (suspend () -> ParcelFileDescriptor) -> Unit,
         onFinalizing: () -> Unit,
         estimatedOutputBytes: Long?,
-        onOutputCreated: (Uri) -> Unit,
-        onCommitted: (Uri) -> Unit,
+        onOutputCreated: suspend (Uri) -> Unit,
+        onCommitted: suspend (Uri) -> Unit,
         onValidating: () -> Unit,
         originalTimestampMs: Long?,
     ): Uri {
@@ -209,8 +209,8 @@ class GalleryWriter(private val context: Context) {
         fastValidation: Boolean,
         writer: suspend (suspend () -> Uri) -> Unit,
         onFinalizing: () -> Unit,
-        onOutputCreated: (Uri) -> Unit,
-        onCommitted: (Uri) -> Unit,
+        onOutputCreated: suspend (Uri) -> Unit,
+        onCommitted: suspend (Uri) -> Unit,
         onValidating: () -> Unit,
     ): Uri {
         val resolver = context.contentResolver
@@ -223,8 +223,9 @@ class GalleryWriter(private val context: Context) {
                     currentCoroutineContext().ensureActive()
                     val created = createPendingUri(outputBaseName)
                     pendingUri = created
-                    // The journal must succeed before any bytes are written.
-                    runCallback { onOutputCreated(created) }
+                    // A cancellation during insert must not lose the only recovery
+                    // handle if MediaStore also fails to remove this pending row.
+                    withContext(NonCancellable) { runCallback { onOutputCreated(created) } }
                     currentCoroutineContext().ensureActive()
                     created
                 }
@@ -241,7 +242,7 @@ class GalleryWriter(private val context: Context) {
                     }
                 }
                 try {
-                    runCallback(onValidating)
+                    runCallback { onValidating() }
                     MediaReader.validateExport(context, created, expectedDurationMs, expectAudio, originalTimestampMs)
                 } catch (error: IOException) {
                     if (fastValidation) throw FastTrimUnavailableException("Fast output validation failed", error)
@@ -252,7 +253,7 @@ class GalleryWriter(private val context: Context) {
 
             // Keep the full copy and decode checks cancellable. This signal only
             // disables cancellation for the short publication/completion phase.
-            runCallback(onFinalizing)
+            runCallback { onFinalizing() }
             currentCoroutineContext().ensureActive()
             // Do not combine NonCancellable with a dispatcher here: returning from
             // IO into a cancelled caller can discard the successfully committed URI.
@@ -297,7 +298,7 @@ class GalleryWriter(private val context: Context) {
         }
     }
 
-    private suspend fun runCallback(callback: () -> Unit) {
+    private suspend fun runCallback(callback: suspend () -> Unit) {
         withContext(Dispatchers.Main.immediate) {
             try {
                 callback()

@@ -38,6 +38,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -60,6 +61,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hebi.quickcut.batch.BatchViewModel
+import com.hebi.quickcut.editor.AudioAdjustment
 import com.hebi.quickcut.editor.EditorSessionSnapshot
 import com.hebi.quickcut.editor.EditorSessionStore
 import androidx.lifecycle.ViewModelStore
@@ -67,6 +69,7 @@ import com.hebi.quickcut.editor.formatTime
 import com.hebi.quickcut.editor.EditorViewModel
 import com.hebi.quickcut.editor.OriginalAction
 import com.hebi.quickcut.editor.QuickCutPage
+import com.hebi.quickcut.editor.TextLayer
 import com.hebi.quickcut.export.ExportWorkMonitor
 import com.hebi.quickcut.media.ExportMode
 import com.hebi.quickcut.media.SaveDateMode
@@ -401,16 +404,45 @@ class TrimInputInstrumentedTest {
             model.timeline.clips.single().sourceDurationMs, model.timeline.totalDurationMs)
     }
 
+    @kotlin.OptIn(ExperimentalTestApi::class)
     @Test
     fun invalidDetailedTimeDisablesTheHeaderSaveEntryPoint() {
-        composeRule.runOnUiThread { model.changeQuickMode(false) }
-        showApp()
+        val caption = TextLayer(1L, "제목", 1_300L, 1_700L)
+        val audio = AudioAdjustment(fadeOutMs = 1_500L)
+        composeRule.runOnUiThread {
+            model.changeQuickMode(false)
+            val id = model.timeline.clips.single().id
+            model.applyTextLayers(id, listOf(caption))
+            model.applyAudioAdjustment(id, audio)
+        }
+        val initial = model.timeline
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent { QuickCutTheme { QuickCutApp(model, batchModel) } }
         composeRule.onNodeWithText("편집 내용 저장").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("MP4 영상 파일은 생성하지 않습니다.", substring = true)
             .assertIsDisplayed()
         composeRule.onNodeWithText("프로젝트 보관").assertIsDisplayed()
         composeRule.onNodeWithText("취소", substring = false).performClick()
         composeRule.onNodeWithText("자르기").performClick()
+        // Entering 1.9 seconds passes through a valid but much narrower 1-second preview.
+        composeRule.onAllNodes(hasSetTextAction())[1].performTextReplacement("1")
+        composeRule.runOnIdle {
+            assertEquals(1_000L, model.timeline.totalDurationMs)
+            model.saveSessionOnStop()
+            assertEquals(initial, store.load()?.timeline)
+        }
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onAllNodes(hasSetTextAction())[1].performTextReplacement("1.9")
+        composeRule.runOnIdle {
+            val clip = model.timeline.clips.single()
+            assertEquals(1_900L, clip.endMs)
+            assertEquals(listOf(caption), clip.textLayers)
+            assertEquals(audio, clip.audio)
+        }
+        composeRule.onNodeWithContentDescription("실행 취소").performClick()
+        composeRule.runOnIdle { assertEquals(initial, model.timeline) }
+        composeRule.onNodeWithContentDescription("다시 실행").performClick()
+        composeRule.runOnIdle { assertEquals(1_900L, model.timeline.totalDurationMs) }
         composeRule.onAllNodes(hasSetTextAction())[0].performTextReplacement("-")
         assertInvalidDetailedDraft()
 

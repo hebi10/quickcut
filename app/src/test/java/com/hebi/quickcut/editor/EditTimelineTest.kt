@@ -79,6 +79,24 @@ class EditTimelineTest {
         assertEquals(TimelinePosition(1, 10_000), plan.positionFor(999_000))
     }
 
+    @Test fun preciseClipOffsetsRoundOnlyAfterAccumulatingMicroseconds() {
+        val clips = List(60) { source.copy(id = it.toLong()).withRangeUs(0L, 2_033_333L) }
+        val timeline = EditTimeline(clips + source.copy(id = 60L, endMs = 1_000L))
+        assertEquals(2_034L, timeline.startOf(1))
+        assertEquals(4_067L, timeline.startOf(2))
+        assertEquals(122_000L, timeline.startOf(60))
+        assertEquals(123_000L, timeline.startOf(61))
+        assertEquals(123_000L, timeline.totalDurationMs)
+        assertEquals(TimelinePosition(1, 2_032L), timeline.positionFor(4_066L))
+        assertEquals(TimelinePosition(2, 0L), timeline.positionFor(4_067L))
+        assertEquals(TimelinePosition(60, 0L), timeline.positionFor(122_000L))
+        assertEquals(TimelinePosition(60, 1_000L), timeline.positionFor(123_000L))
+
+        val split = timeline.split(60L, 122_500L - timeline.startOf(60), newId = 61L)
+        assertEquals(500_000L, split.clips.last().startUs)
+        assertEquals(122_500L, split.startOf(61))
+    }
+
     @Test fun trimRejectsInvalidRangeAndKeepsOriginal() {
         val original = EditTimeline(listOf(source))
         assertThrows(IllegalArgumentException::class.java) {

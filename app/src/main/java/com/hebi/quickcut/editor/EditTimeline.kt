@@ -57,13 +57,12 @@ data class VideoClip(
 data class TimelinePosition(val index: Int, val offsetMs: Long)
 
 data class EditTimeline(val clips: List<VideoClip> = emptyList()) {
-    // Timelines are replaced on edits; playback can reuse every prefix in constant time.
-    private val clipOffsetsMs: List<Long> by lazy {
-        clips.runningFold(0L) { offset, clip -> offset + clip.durationMs }
+    // Round each shared boundary once, never each individual clip before summing.
+    private val clipOffsetsUs: List<Long> by lazy {
+        clips.runningFold(0L) { offset, clip -> Math.addExact(offset, clip.durationUs) }
     }
-    val totalDurationUs: Long get() = clips.fold(0L) { total, clip -> Math.addExact(total, clip.durationUs) }
-    val totalDurationMs: Long get() = if (clips.any { it.preciseRange != null })
-        ceilMilliseconds(totalDurationUs) else clips.sumOf { it.durationMs }
+    val totalDurationUs: Long get() = clipOffsetsUs.last()
+    val totalDurationMs: Long get() = ceilMilliseconds(totalDurationUs)
     val isEmpty: Boolean get() = clips.isEmpty()
 
     fun append(items: List<VideoClip>): EditTimeline = copy(clips = clips + items)
@@ -138,19 +137,14 @@ data class EditTimeline(val clips: List<VideoClip> = emptyList()) {
 
     fun startOf(index: Int): Long {
         require(index >= 0) { "클립 위치는 0 이상이어야 합니다." }
-        return clipOffsetsMs[index.coerceAtMost(clips.size)]
+        return ceilMilliseconds(clipOffsetsUs[index.coerceAtMost(clips.size)])
     }
 
     fun positionFor(globalPositionMs: Long): TimelinePosition {
         if (clips.isEmpty()) return TimelinePosition(0, 0)
-        var remaining = globalPositionMs.coerceIn(0, totalDurationMs)
-        for ((index, clip) in clips.withIndex()) {
-            if (remaining < clip.durationMs || index == clips.lastIndex) {
-                return TimelinePosition(index, remaining.coerceAtMost(clip.durationMs))
-            }
-            remaining -= clip.durationMs
-        }
-        return TimelinePosition(0, 0)
+        val position = globalPositionMs.coerceIn(0, totalDurationMs)
+        val index = clips.indices.first { it == clips.lastIndex || position < startOf(it + 1) }
+        return TimelinePosition(index, position - startOf(index))
     }
 
     fun clipAt(id: Long): VideoClip? = clips.firstOrNull { it.id == id }

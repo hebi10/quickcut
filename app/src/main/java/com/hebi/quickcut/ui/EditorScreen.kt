@@ -32,7 +32,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
@@ -83,6 +85,7 @@ import com.hebi.quickcut.R
 import com.hebi.quickcut.editor.EditTimeline
 import com.hebi.quickcut.editor.EditorViewModel
 import com.hebi.quickcut.editor.TrimInput
+import com.hebi.quickcut.editor.TrimInputEdge
 import com.hebi.quickcut.editor.TrimInput.secondsText
 import com.hebi.quickcut.editor.VideoClip
 import com.hebi.quickcut.editor.formatTime
@@ -162,6 +165,14 @@ fun EditorScreen(
         trimStartText = start
         trimEndText = end
     }
+    // Rotation can dispose the field and revoke focus without completing the edit.
+    // The retained editor owns the checkpoint until Done, another edge, or a tool action.
+    fun finishTimeEntry() = model.finishTimeEntry()
+    fun beginHandleTrim() {
+        finishTimeEntry()
+        model.beginTrim()
+    }
+    val timeEntryChanged = model.timeEntryChanged
     val preview = remember(player, model) {
         EditorPreviewCoordinator(
             object : EditorPreviewPlayback {
@@ -264,18 +275,21 @@ fun EditorScreen(
 
     val onSeek: (Long) -> Unit = preview::seek
     val onSelect: (Long) -> Unit = { id ->
+        finishTimeEntry()
         if (id != model.selectedId && model.timeline.clipAt(id) != null)
             model.setTrimInputValidity(true)
         model.selectClip(id)
         preview.seek(model.playPositionMs)
     }
     val onClipMoved: (Long, Int) -> Unit = { id, direction ->
+        finishTimeEntry()
         model.moveClip(id, direction)
     }
     val onClipTrimmed: (Long, Long, Long) -> Unit = { id, start, end ->
         model.trimClip(id, start, end)
     }
     val onAction: (String) -> Unit = { key ->
+        finishTimeEntry()
         when (key) {
             "trim" -> {
                 model.setTrimInputValidity(true)
@@ -338,16 +352,16 @@ fun EditorScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(palette.background)) {
         EditorHeader(
-            onBack = model::requestExit,
-            onAdd = addVideos,
-            onSave = { if (model.canStartExport) { preview.pause(); save() } },
-            onUndo = model::undo,
-            onRedo = model::redo,
-            canUndo = model.canUndo,
-            canRedo = model.canRedo,
+            onBack = { finishTimeEntry(); model.requestExit() },
+            onAdd = { finishTimeEntry(); addVideos() },
+            onSave = { if (model.canStartExport) { finishTimeEntry(); preview.pause(); save() } },
+            onUndo = { finishTimeEntry(); model.undo() },
+            onRedo = { finishTimeEntry(); model.redo() },
+            canUndo = model.canUndo || timeEntryChanged,
+            canRedo = model.canRedo && !timeEntryChanged,
             canSave = model.canStartExport,
             onHelp = { onHelp("editor") },
-            onSaveProject = onSaveProject,
+            onSaveProject = onSaveProject?.let { saveProject -> { finishTimeEntry(); saveProject() } },
         )
         if (model.timeline.isEmpty) {
             Column(
@@ -393,7 +407,7 @@ fun EditorScreen(
                         onSelect = onSelect,
                         onMove = onClipMoved,
                         onTrim = onClipTrimmed,
-                        onTrimStart = model::beginTrim,
+                        onTrimStart = ::beginHandleTrim,
                         onTrimEnd = model::finishTrim,
                         showHint = hint,
                         modifier = Modifier.fillMaxWidth(),
@@ -409,8 +423,12 @@ fun EditorScreen(
                     if (showTrim && selectedClip != null) {
                         TrimEditor(
                             selectedClip, trimStartText, trimEndText, onTrimDraftChange,
-                            model::trimSelected, model::beginTrim, model::finishTrim,
-                            model::setTrimInputValidity, model::snapTrim,
+                            model::trimSelected, ::beginHandleTrim, model::finishTrim,
+                            model::beginTimeEntry, ::finishTimeEntry, model::setTrimInputValidity,
+                            onSnap = { clip, start, end ->
+                                finishTimeEntry()
+                                model.snapTrim(clip, start, end)
+                            },
                             onClose = { onAction("trim") },
                             modifier = Modifier.fillMaxWidth().padding(horizontal = CutSpacing.md),
                         )
@@ -859,19 +877,20 @@ private fun TrimEditor(
     onTrim: (Long, Long) -> Unit,
     onBeginTrim: () -> Unit,
     onEndTrim: () -> Unit,
+    onBeginTimeEntry: (TrimInputEdge) -> Unit,
+    onEndTimeEntry: () -> Unit,
     onValidityChange: (Boolean) -> Unit,
     onSnap: (VideoClip, Long, Long) -> Boolean,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalCutPalette.current
-    fun inputRange(start: String, end: String) {
+    fun inputRange(start: String, end: String, edge: TrimInputEdge) {
         val range = TrimInput.selectedRange(start, end, clip.sourceDurationMs)
         onValidityChange(range != null)
         if (range == null) return
-        onBeginTrim()
+        onBeginTimeEntry(edge)
         onTrim(range.startMs, range.endMs)
-        onEndTrim()
     }
     val valid = TrimInput.selectedRange(startText, endText, clip.sourceDurationMs) != null
     SideEffect { onValidityChange(valid) }
@@ -919,24 +938,24 @@ private fun TrimEditor(
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val changeStart: (String) -> Unit = {
                 onDraftChange(it, endText)
-                inputRange(it, endText)
+                inputRange(it, endText, TrimInputEdge.START)
             }
             val changeEnd: (String) -> Unit = {
                 onDraftChange(startText, it)
-                inputRange(startText, it)
+                inputRange(startText, it, TrimInputEdge.END)
             }
             if (maxWidth < 320.dp || LocalDensity.current.fontScale >= 1.5f) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TrimTimeField(startText, changeStart, "시작 시간 (초)", !valid,
+                    TrimTimeField(startText, changeStart, "시작 시간 (초)", !valid, onEndTimeEntry,
                         Modifier.fillMaxWidth())
-                    TrimTimeField(endText, changeEnd, "종료 시간 (초)", !valid,
+                    TrimTimeField(endText, changeEnd, "종료 시간 (초)", !valid, onEndTimeEntry,
                         Modifier.fillMaxWidth())
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TrimTimeField(startText, changeStart, "시작 시간 (초)", !valid,
+                    TrimTimeField(startText, changeStart, "시작 시간 (초)", !valid, onEndTimeEntry,
                         Modifier.weight(1f))
-                    TrimTimeField(endText, changeEnd, "종료 시간 (초)", !valid,
+                    TrimTimeField(endText, changeEnd, "종료 시간 (초)", !valid, onEndTimeEntry,
                         Modifier.weight(1f))
                 }
             }
@@ -955,6 +974,7 @@ private fun TrimTimeField(
     onValueChange: (String) -> Unit,
     label: String,
     isError: Boolean,
+    onDone: () -> Unit,
     modifier: Modifier,
 ) {
     OutlinedTextField(
@@ -962,7 +982,11 @@ private fun TrimTimeField(
         onValueChange = onValueChange,
         label = { Text(label) },
         isError = isError,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+            onDone()
+            defaultKeyboardAction(ImeAction.Done)
+        }),
         singleLine = true,
         shape = CutShape,
         modifier = modifier,

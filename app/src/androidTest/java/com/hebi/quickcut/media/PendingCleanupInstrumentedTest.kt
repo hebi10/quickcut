@@ -18,6 +18,8 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -81,6 +83,25 @@ class PendingCleanupInstrumentedTest {
 
     @Test fun cleanupFailurePreservesCancellation() = runBlocking {
         val real = InstrumentationRegistry.getInstrumentation().targetContext
+        val interrupted = FailingOutputProvider(real.contentResolver, true)
+        interrupted.attachInfo(real, ProviderInfo().apply { authority = "media"; exported = true })
+        val cancelledContext = ResolverContext(real, ContentResolver.wrap(interrupted))
+        val recorded = mutableListOf<Uri>()
+        try {
+            val saving = launch {
+                val operation = checkNotNull(coroutineContext[Job])
+                interrupted.afterInsert = { operation.cancel() }
+                GalleryWriter(cancelledContext).saveDirect(null, 2_000, false,
+                    writer = { error("Cancelled before writing") }, onFinalizing = {},
+                    onOutputCreated = { recorded.add(it) })
+            }
+            saving.join()
+            assertTrue(saving.isCancelled)
+            assertEquals(interrupted.outputs.single(), recorded.single())
+            assertTrue(interrupted.deleteAttempts > 0)
+        } finally {
+            interrupted.outputs.forEach { real.contentResolver.delete(it, null, null) }
+        }
         val provider = FailingOutputProvider(real.contentResolver, true)
         provider.attachInfo(real, ProviderInfo().apply { authority = "media"; exported = true })
         val wrapped = ResolverContext(real, ContentResolver.wrap(provider))
@@ -136,7 +157,11 @@ class PendingCleanupInstrumentedTest {
         var deleteAttempts = 0
         var validationDenied = false
         override fun onCreate() = true
-        override fun insert(uri: Uri, values: ContentValues?): Uri? = real.insert(uri, values)?.also(outputs::add)
+        var afterInsert: () -> Unit = {}
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = real.insert(uri, values)?.also {
+            outputs.add(it)
+            afterInsert()
+        }
         override fun getType(uri: Uri): String? = real.getType(uri)
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
             selectionArgs: Array<out String>?, sortOrder: String?): Cursor? =

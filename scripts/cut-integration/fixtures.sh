@@ -21,6 +21,33 @@ ffmpeg -hide_banner -loglevel error -y \
   -c:a aac -b:a 64k -shortest \
   app/src/androidTest/assets/quickcut_keyframes.mp4
 
+# Different pictures and audio, matching codec headers. The join must keep source order.
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i testsrc2=size=320x240:rate=30 \
+  -f lavfi -i sine=frequency=440:sample_rate=44100 \
+  -vf hflip -t 8 -c:v libx264 -preset ultrafast -pix_fmt yuv420p \
+  -g 60 -keyint_min 60 -sc_threshold 0 -c:a aac -b:a 64k -shortest \
+  app/src/androidTest/assets/quickcut_second.mp4
+
+# 8 seconds at 48 kHz is exactly 375 AAC-LC access units. Split off the
+# encoder's first priming unit, then remux the remaining raw ADTS stream at
+# time zero. Neither a negative PTS nor an MP4 edit list is needed for a join.
+join_fixture() {
+  local name="$1" video="$2" tone="$3"
+  local audio="build/join-audio/$name"
+  ffmpeg -hide_banner -loglevel error -y \
+    -f lavfi -i "sine=frequency=$tone:sample_rate=48000:duration=8" \
+    -c:a aac -profile:a aac_low -b:a 64k \
+    -f segment -segment_frames 1 -segment_format adts "$audio-%d.aac"
+  ffmpeg -hide_banner -loglevel error -y \
+    -i "app/src/androidTest/assets/quickcut_$video.mp4" -f aac -i "$audio-1.aac" \
+    -map 0:v:0 -map 1:a:0 -c copy -bsf:a aac_adtstoasc -use_editlist 0 \
+    "app/src/androidTest/assets/quickcut_$name.mp4"
+}
+mkdir -p build/join-audio
+join_fixture join_a keyframes 880
+join_fixture join_b second 440
+
 # Closed GOP B-frames reproduce downloaded videos with reordered timestamps.
 ffmpeg -hide_banner -loglevel error -y \
   -f lavfi -i testsrc2=size=320x240:rate=30 \

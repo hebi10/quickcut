@@ -220,7 +220,10 @@ class BatchJournalInstrumentedTest {
             mode = BatchClipMode.JOIN_EDGES, leadingMs = 1_250L, trailingMs = 750L, muteAudio = true)
         val snapshot = BatchSessionSnapshot(listOf(BatchFile("content://missing/source/42", "source")),
             template, SaveDateMode.ORIGINAL, BatchRunState.FINISHED)
+        val stale = requireNotNull(sessionStore.damagedJournal())
         sessionStore.save(snapshot)
+        assertTrue(runCatching { sessionStore.archiveDamagedJournal(stale) }.isFailure)
+        assertEquals(snapshot, sessionStore.load())
         withContext(Dispatchers.Main) { restored.retryRecovery() }
         withTimeout(30_000L) { while (restored.isRecovering) delay(50L) }
         assertEquals(template.name, restored.draftName)
@@ -315,6 +318,8 @@ class BatchJournalInstrumentedTest {
         val restored = restore(context, application)
         assertEquals(BatchFileStatus.SKIPPED, restored.files.single().status)
         assertEquals(output.toString(), restored.files.single().savedOutputUri)
+        assertNull(sessionStore.damagedJournal())
+        assertNull(restored.damagedJournal)
         withContext(Dispatchers.Main) { restored.removeVideo(restored.files.single().uri) }
         withTimeout(30_000L) { while (restored.isImporting) delay(50L) }
         assertEquals("Unsafe output must remain tracked after removal attempt", 1, restored.files.size)

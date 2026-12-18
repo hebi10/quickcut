@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.hebi.quickcut.export.DamagedJournal
 import com.hebi.quickcut.export.ExportWorkMonitor
 import com.hebi.quickcut.settings.QuickTrimSettings
 import com.hebi.quickcut.settings.QuickCutSettings
@@ -191,6 +192,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var exportRecoveryNotice by mutableStateOf<String?>(null)
         private set
     var canSetAsideFirstWrite by mutableStateOf(false)
+        private set
+    internal var damagedJournal by mutableStateOf<DamagedJournal?>(null)
         private set
     var isTrimInputValid by mutableStateOf(true)
         private set
@@ -527,16 +530,35 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         launchExportRecovery(setAside = true)
     }
 
-    private fun launchExportRecovery(setAside: Boolean = false) {
+    internal fun archiveDamagedJournal(candidate: DamagedJournal) {
+        if (candidate !== damagedJournal || !hasUnresolvedExport || activeExportRecord != null ||
+            isRecoveringExport || exportJob != null || ExportWorkMonitor.isRunning) return
+        launchExportRecovery(archive = candidate)
+    }
+
+    private fun launchExportRecovery(setAside: Boolean = false, archive: DamagedJournal? = null) {
         isRecoveringExport = true
         canSetAsideFirstWrite = false
+        damagedJournal = null
         sessionSaveJob?.cancel()
         viewModelScope.launch {
             try {
+                if (archive != null) {
+                    val archived = withContext(Dispatchers.IO) {
+                        runCatching { exportStore.archiveDamagedJournal(archive) }.isSuccess
+                    }
+                    if (!archived) {
+                        exportRecoveryNotice = "기록이 변경되었거나 따로 보관할 수 없습니다. 다시 확인해 주세요."
+                        return@launch
+                    }
+                }
                 val preserved = setAside && withContext(Dispatchers.IO) {
                     runCatching { exportStore.setAsideFirstWrite() }.isSuccess
                 }
                 recoverExportRecord()
+                if (archive != null && !hasUnresolvedExport) {
+                    exportRecoveryNotice = "손상된 저장 기록을 따로 보관했습니다. 다시 저장하기 전에 갤러리에서 기존 결과를 확인해 주세요."
+                }
                 if (preserved && !hasUnresolvedExport && page != QuickCutPage.COMPLETED) {
                     exportRecoveryNotice = "중단된 첫 기록을 따로 보관했습니다. 원본과 편집 내용은 유지됩니다. 편집을 확인한 뒤 다시 저장해 주세요."
                 }
@@ -564,6 +586,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 hasUnresolvedExport = true
                 canSetAsideFirstWrite = activeExportRecord?.outputUri == null &&
                     withContext(Dispatchers.IO) { exportStore.canSetAsideFirstWrite() }
+                if (!canSetAsideFirstWrite && activeExportRecord == null) {
+                    damagedJournal = withContext(Dispatchers.IO) { exportStore.damagedJournal() }
+                }
                 exportRecoveryNotice = result.message
             }
             SingleExportRecoveryResult.NothingToRecover, SingleExportRecoveryResult.RetryAllowed -> {

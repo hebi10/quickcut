@@ -12,6 +12,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.hebi.quickcut.export.DamagedJournal
 import com.hebi.quickcut.export.ExportWorkMonitor
 import com.hebi.quickcut.editor.OriginalAction
 import com.hebi.quickcut.editor.OriginalActionStatus
@@ -115,6 +116,8 @@ class BatchViewModel internal constructor(
     private val initialLoad = runCatching { sessionStore.load() }
     private val restored = initialLoad.getOrNull()
     private var journalUnreadable by mutableStateOf(initialLoad.isFailure)
+    internal var damagedJournal by mutableStateOf<DamagedJournal?>(null)
+        private set
     private var persistenceFailed by mutableStateOf(false)
     private var activeTemplate: BatchTemplate? = restored?.template
     private var activeDateMode = restored?.dateMode ?: settings.loadSaveDate()
@@ -1194,10 +1197,30 @@ class BatchViewModel internal constructor(
         notification = "이전 작업의 확인을 완료하지 못했습니다. 파일 접근과 저장 공간을 확인한 뒤 다시 시도해 주세요."
     }
 
+    internal fun archiveDamagedJournal(candidate: DamagedJournal) {
+        if (candidate !== damagedJournal || !journalUnreadable || files.isNotEmpty() ||
+            isRunning || isRecovering || isImporting || ExportWorkMonitor.isRunning) return
+        damagedJournal = null
+        isRecovering = true
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { sessionStore.archiveDamagedJournal(candidate) }
+                journalUnreadable = false
+                resetBatchState()
+                notification = "손상된 일괄 작업 기록을 따로 보관했습니다. 다시 저장하기 전에 갤러리에서 기존 결과를 확인해 주세요."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                notification = "기록이 변경되었거나 따로 보관할 수 없습니다. 다시 확인해 주세요."
+            } finally { isRecovering = false }
+        }
+    }
+
     /** Explicit recheck keeps every journal handle until output and persistence are verified. */
     fun retryRecovery() {
         if (isRunning || isRecovering || isImporting) return
         invalidateReview()
+        damagedJournal = null
         isRecovering = true
         viewModelScope.launch {
             try {
@@ -1219,8 +1242,14 @@ class BatchViewModel internal constructor(
                 }
                 completedCount = files.count { it.status != BatchFileStatus.WAITING && it.status != BatchFileStatus.RUNNING }
                 if (hasUnresolvedRecovery) recoveryNotice() else notification = "이전 작업 확인을 완료했습니다."
-            } catch (_: Exception) { recoveryNotice() }
-            finally { isRecovering = false }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (journalUnreadable && files.isEmpty()) {
+                    damagedJournal = withContext(Dispatchers.IO) { sessionStore.damagedJournal() }
+                }
+                recoveryNotice()
+            } finally { isRecovering = false }
         }
     }
 

@@ -92,6 +92,7 @@ import com.hebi.quickcut.ui.CutDialogShape
 import com.hebi.quickcut.ui.CutShape
 import com.hebi.quickcut.ui.CutSmallShape
 import com.hebi.quickcut.ui.CutInfoSection
+import com.hebi.quickcut.ui.DamagedJournalAction
 import com.hebi.quickcut.ui.FirstVisitGuideBanner
 import com.hebi.quickcut.ui.exportReportText
 import com.hebi.quickcut.ui.ExportDiagnosticButton
@@ -939,6 +940,9 @@ private fun BatchActions(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .testTag("batch-recovery-retry"), shape = CutShape) {
                 Text(if (model.isRecovering) "이전 작업 확인 중" else "이전 작업 다시 확인")
+            }
+            if (canModifyQueue && !inspecting) {
+                model.damagedJournal?.let { DamagedJournalAction(it, model::archiveDamagedJournal) }
             }
         }
         when (model.runState) {

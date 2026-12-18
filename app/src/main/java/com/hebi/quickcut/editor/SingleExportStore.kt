@@ -2,6 +2,7 @@ package com.hebi.quickcut.editor
 
 import android.content.Context
 import android.util.AtomicFile
+import com.hebi.quickcut.export.DamagedJournal
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -75,6 +76,13 @@ class SingleExportStore internal constructor(
 
     @Synchronized
     internal fun canSetAsideFirstWrite() = runCatching { interruptedFirstWrite() != null }.getOrDefault(false)
+
+    @Synchronized
+    internal fun damagedJournal(): DamagedJournal? =
+        if (canSetAsideFirstWrite()) null else DamagedJournal.inspect(base, ::decode)
+
+    @Synchronized
+    internal fun archiveDamagedJournal(candidate: DamagedJournal) = candidate.archive(base, ::decode)
 
     @Synchronized
     internal fun setAsideFirstWrite(): File {

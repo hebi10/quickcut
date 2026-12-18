@@ -56,6 +56,8 @@ class ExtractionViewModel(
         private set
     var selectedId by mutableStateOf<Long?>(null)
         private set
+    internal var pendingReplacement by mutableStateOf<Uri?>(null)
+        private set
     var importing by mutableStateOf(false)
         private set
     var recovering by mutableStateOf(false)
@@ -115,16 +117,46 @@ class ExtractionViewModel(
     }
 
     fun importVideo(context: Context, uri: Uri) {
-        if (busy || ExportWorkMonitor.isRunning || blocked) {
+        if (busy || ExportWorkMonitor.isRunning || blocked || pendingReplacement != null) {
             notice = "저장 중이거나 확인되지 않은 결과가 있습니다. 먼저 현재 작업을 확인해 주세요."
             return
         }
+        val current = session
+        if (current?.sourceUri == uri.toString()) {
+            retainSourceAccess(context, uri)
+            notice = "같은 영상을 선택해 기존 구간과 저장 기록을 유지했습니다."
+            return
+        }
+        if (current != null && current.items.any { it.status != ExtractionStatus.SAVED }) {
+            pendingReplacement = uri
+            return
+        }
+        loadVideo(context.applicationContext, uri)
+    }
+
+    internal fun cancelReplacement() { pendingReplacement = null }
+
+    internal fun confirmReplacement() {
+        val uri = pendingReplacement ?: return
+        pendingReplacement = null
+        if (busy || ExportWorkMonitor.isRunning || blocked) {
+            notice = "현재 작업을 확인한 뒤 새 영상을 다시 선택해 주세요."
+            return
+        }
+        loadVideo(app, uri)
+    }
+
+    private fun retainSourceAccess(context: Context, uri: Uri) {
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    private fun loadVideo(context: Context, uri: Uri) {
         importing = true
         viewModelScope.launch {
             try {
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
+                retainSourceAccess(context, uri)
                 val data = withContext(Dispatchers.IO) {
                     val metadata = MediaReader.metadata(context.applicationContext, uri)
                     val name = runCatching {
@@ -144,6 +176,7 @@ class ExtractionViewModel(
                     items = ExtractionPlanner.initial(data.second.durationMs).map(::ExtractionItem),
                 )
                 persist(newSession)
+                invalidateReview()
                 selectedId = newSession.items.first().range.id
                 notice = null
             } catch (error: Exception) {

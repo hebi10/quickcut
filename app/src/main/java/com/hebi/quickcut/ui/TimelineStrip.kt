@@ -135,8 +135,9 @@ fun TimelineStrip(
             itemsIndexed(timeline.clips, key = { _, clip -> clip.id }) { index, clip ->
                 val isSelected = selectedId == clip.id
                 val clipStart = timeline.startOf(index)
+                val clipEnd = timeline.startOf(index + 1)
                 val isActive = playheadMs >= clipStart &&
-                    (playheadMs < clipStart + clip.durationMs || index == timeline.clips.lastIndex)
+                    (playheadMs < clipEnd || index == timeline.clips.lastIndex)
                 val baseWidth = if (isSelected) 190f else (clip.durationMs / 200f).coerceIn(120f, 260f)
                 val tileWidth = (maxOf(baseWidth, 120f * fontScale) * zoom).coerceAtMost(3_200f).dp
                 val tileHeight = maxOf(if (showHint) 80.dp else 68.dp, 54.dp * fontScale)
@@ -185,7 +186,7 @@ fun TimelineStrip(
                     val labelInset = edge + CutSpacing.xs
                     TimelineFrames(clip, tileWidth)
                     if (isActive) {
-                        val fraction = ((playheadMs - clipStart).toFloat() / clip.durationMs)
+                        val fraction = ((playheadMs - clipStart).toFloat() / (clipEnd - clipStart).coerceAtLeast(1L))
                             .coerceIn(0f, 1f)
                         val markerWidth = 5.dp
                         val markerX = edge + (maxWidth - edge * 2f - markerWidth) * fraction

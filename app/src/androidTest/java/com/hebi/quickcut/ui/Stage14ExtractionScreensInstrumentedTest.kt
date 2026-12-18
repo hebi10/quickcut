@@ -30,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
@@ -57,12 +58,14 @@ import org.junit.runner.RunWith
 class Stage14ExtractionScreensInstrumentedTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private lateinit var video: File
+    private lateinit var otherVideo: File
     private lateinit var store: ExtractionSessionStore
     private lateinit var model: ExtractionViewModel
 
     @Before fun prepareFixture() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         video = File(app.cacheDir, "quickcut_stage14_fixture.mp4")
+        otherVideo = File(app.cacheDir, "quickcut_stage14_other_fixture.mp4")
         InstrumentationRegistry.getInstrumentation().context.assets.open("quickcut_keyframes.mp4").use { input ->
             video.outputStream().use { output -> input.copyTo(output) }
         }
@@ -74,6 +77,7 @@ class Stage14ExtractionScreensInstrumentedTest {
 
     @After fun cleanupFixture() {
         video.delete()
+        otherVideo.delete()
         store.clear()
     }
 
@@ -123,6 +127,44 @@ class Stage14ExtractionScreensInstrumentedTest {
             .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
         compose.onNodeWithTag("extraction-row-1").assertIsSelected()
         compose.runOnIdle { assertEquals(1L, model.selected?.range?.id) }
+
+        // An unapplied time must not silently disappear when starting another range or import.
+        compose.onNodeWithTag("extraction-manual-time-toggle")
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
+        compose.onAllNodes(hasSetTextAction())[1]
+            .performSemanticsAction(SemanticsActions.SetText) { set -> assertTrue(set(AnnotatedString("0.5"))) }
+        compose.onNodeWithTag("extraction-row-2").assertIsNotEnabled()
+        compose.onNodeWithText("구간 추가").assertIsNotEnabled()
+        compose.onNodeWithText("영상 선택").assertIsNotEnabled()
+        compose.onNodeWithText("개별 저장 · 3개").assertIsNotEnabled()
+        compose.onNodeWithText("입력 되돌리기")
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
+        compose.onNodeWithTag("extraction-row-2").assertIsEnabled()
+        compose.onNodeWithText("개별 저장 · 3개").assertIsEnabled()
+
+        val before = checkNotNull(store.load())
+        compose.runOnIdle { model.importVideo(compose.activity, Uri.fromFile(video)) }
+        waitForImport()
+        assertEquals(before, store.load())
+        compose.runOnIdle {
+            assertEquals(1L, model.selectedId)
+            model.dismissNotice()
+        }
+        video.copyTo(otherVideo, overwrite = true)
+        compose.runOnIdle { model.importVideo(compose.activity, Uri.fromFile(otherVideo)) }
+        waitForImport()
+        compose.onNodeWithText("기존 구간 유지")
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
+        assertEquals(before, store.load())
+        compose.runOnIdle { model.importVideo(compose.activity, Uri.fromFile(otherVideo)) }
+        waitForImport()
+        compose.onNodeWithText("새 영상 열기")
+            .performSemanticsAction(SemanticsActions.OnClick) { click -> assertTrue(click()) }
+        waitForImport()
+        val replaced = checkNotNull(store.load())
+        assertEquals(Uri.fromFile(otherVideo).toString(), replaced.sourceUri)
+        assertEquals(1, replaced.items.size)
+        assertTrue(video.length() > 0L)
     }
 
     @Test fun tabletAndLargeFontStillShowSegmentControls() {

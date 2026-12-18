@@ -219,6 +219,7 @@ class SingleExportRecoveryInstrumentedTest {
         val model = restartedModel()
         assertTrue(model.hasUnresolvedExport)
         assertFalse(model.canStartExport)
+        assertNull(model.damagedJournal)
         assertEquals(saved, journal.load())
         assertEquals(edit, session.load())
         withContext(Dispatchers.Main) { model.discardEditing() }
@@ -360,6 +361,31 @@ class SingleExportRecoveryInstrumentedTest {
         assertFalse(model.canStartExport)
         assertEquals("{truncated", file.readText())
         assertEquals(edit, session.load())
+        val stale = requireNotNull(model.damagedJournal)
+        file.writeText("{changed")
+        withContext(Dispatchers.Main) { model.archiveDamagedJournal(stale) }
+        withTimeout(25_000L) { while (model.isRecoveringExport) delay(25L) }
+        assertTrue(model.hasUnresolvedExport)
+        assertEquals("{changed", file.readText())
+        withContext(Dispatchers.Main) { model.retryExportRecovery() }
+        withTimeout(25_000L) { while (model.isRecoveringExport) delay(25L) }
+        val before = context.filesDir.list().orEmpty().toSet()
+        withContext(Dispatchers.Main) { model.archiveDamagedJournal(requireNotNull(model.damagedJournal)) }
+        withTimeout(25_000L) { while (model.isRecoveringExport) delay(25L) }
+        val archive = context.filesDir.listFiles().orEmpty().single {
+            it.name !in before && it.name.startsWith(file.name + ".damaged-")
+        }
+        try {
+            assertEquals("{changed", archive.readText())
+            assertFalse(model.hasUnresolvedExport)
+            assertTrue(model.hasRestorableSession)
+            assertNull(journal.load())
+            assertEquals(edit, session.load())
+            assertTrue(source.exists())
+            withContext(Dispatchers.Main) { model.restoreSavedSession(context) }
+            withTimeout(25_000L) { while (model.page == QuickCutPage.IMPORTING) delay(25L) }
+            assertTrue(model.canStartExport)
+        } finally { archive.delete() }
     }
 
     @Test fun missingRequiredJournalFieldCannotBeInterpretedAsNoCreatedOutput() {

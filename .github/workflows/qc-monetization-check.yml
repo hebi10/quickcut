@@ -1,0 +1,87 @@
+name: QuickCut isolated ads and subscription checks
+
+on:
+  pull_request:
+    paths:
+      - "monetization/**"
+      - ".github/workflows/qc-monetization-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qc-monetization-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier:
+    name: Offline subscription verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s monetization/verification -v
+
+  android:
+    name: Standalone billing and consent tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.4.1"
+      - name: Test the independent library without building a release
+        run: gradle --no-daemon -p monetization testDebugUnitTest lintDebug assembleDebugAndroidTest
+      - name: Enable hardware acceleration on the hosted runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check the independent settings panel offline on Android 35
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          disk-size: 2048M
+          emulator-boot-timeout: 300
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -no-metrics -partition-size 2048
+          disable-animations: true
+          script: |
+            adb shell svc wifi disable
+            adb shell svc data disable
+            adb install -t -r monetization/build/outputs/apk/androidTest/debug/*-debug-androidTest.apk
+            adb shell am instrument -w -r com.hebi.quickcut.monetization.test/androidx.test.runner.AndroidJUnitRunner | tee panel-tests.txt
+            grep -F "OK (4 tests)" panel-tests.txt
+            adb pull /sdcard/Android/data/com.hebi.quickcut.monetization.test/files/offers.png offers.png
+            adb pull /sdcard/Android/data/com.hebi.quickcut.monetization.test/files/lifetime-dark.png lifetime-dark.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qc-monetization-junit
+          path: |
+            monetization/build/test-results/testDebugUnitTest/*.xml
+            monetization/build/reports/lint-results-debug.txt
+            panel-tests.txt
+            offers.png
+            lifetime-dark.png
+          if-no-files-found: warn
+          retention-days: 7

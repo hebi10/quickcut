@@ -160,7 +160,9 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Validate bounded diagnostics and instrumentation control flow
         run: |
-          bash -n scripts/android-emulator-check.sh scripts/android-instrumentation-check.sh scripts/android-dialog-geometry-check.sh
+          for script in scripts/android-emulator-check.sh scripts/android-instrumentation-check.sh scripts/android-dialog-geometry-check.sh; do
+            bash -n "$script" || exit 1
+          done
           python3 scripts/test-emulator-failure.py
           python3 scripts/test-emulator-startup.py
           python3 scripts/test-system-anr-watchdog.py
@@ -316,6 +318,9 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -no-metrics -partition-size 2048
           disable-animations: true
           script: bash scripts/android-dialog-geometry-check.sh
+      - name: Require XML, verified screen hashes and all synthetic audio files on success
+        if: success()
+        run: python3 scripts/ci_proofs.py emulator "$GITHUB_SHA" "${{ matrix.api }}"
       - name: Upload real Dialog geometry evidence
         if: always() && matrix.api == 36
         uses: actions/upload-artifact@v4
@@ -334,7 +339,7 @@ jobs:
             quickcut-tablet-start.png
             quickcut-fast-review.png
             quickcut-design-review/
-          if-no-files-found: ignore
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Upload UI-07-A paired theme comparison manifest
         if: always()
         uses: actions/upload-artifact@v4
@@ -355,21 +360,21 @@ jobs:
         with:
           name: quickcut-stage20-evidence-api-${{ matrix.api }}
           path: quickcut-stage20-evidence/verified-screens-and-tests.json
-          if-no-files-found: warn
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Upload synthetic MP4 audio verification fixtures
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: quickcut-stage20-audio-api-${{ matrix.api }}
           path: quickcut-stage20-media/
-          if-no-files-found: warn
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Upload instrumentation test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: quickcut-instrumentation-results-api-${{ matrix.api }}
           path: app/build/outputs/androidTest-results/connected/
-          if-no-files-found: ignore
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Upload native preflight results separately
         if: always()
         uses: actions/upload-artifact@v4

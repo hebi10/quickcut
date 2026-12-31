@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.hebi.quickcut.editor.EditTimeline
 import com.hebi.quickcut.editor.OriginalAction
+import com.hebi.quickcut.editor.formatTime
 import com.hebi.quickcut.media.ExportAssessment
 import com.hebi.quickcut.media.ExportQualitySettings
 import com.hebi.quickcut.media.ExportMethod
@@ -75,12 +76,14 @@ internal fun SaveOptionsDialog(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag("save-help")) { Text("영상 저장 사용법") }
                 Text((if (outputQuality.isAutomatic)
-                    "자동 · 원본 해상도와 FPS를 유지하며 가능한 고속 저장을 사용합니다."
+                    "자동 · 고속 저장을 먼저 확인하고, 변환이 필요하면 이유를 알려 드립니다."
                 else "직접 설정 · 화질 변경 시 영상 변환이 필요할 수 있습니다.") +
                     " 저장 방식은 시작 전에 확인합니다.",
                     color = palette.secondaryText,
                     style = MaterialTheme.typography.bodySmall)
                 if (!timeline.isEmpty) {
+                    Text(exportPreviewText(timeline), color = palette.primaryText,
+                        style = MaterialTheme.typography.bodyMedium)
                     TextButton(onClick = { showQualityDetails = !showQualityDetails },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .testTag("export-quality-toggle")) {
@@ -231,9 +234,21 @@ internal fun OriginalActionEnableDialog(
     )
 }
 
+internal fun exportPreviewText(timeline: EditTimeline): String {
+    val audibleClips = timeline.clips.count { it.hasAudio && !it.muted && it.audio.volumePercent > 0 }
+    val audio = when {
+        timeline.clips.none { it.hasAudio } -> "원본 소리 없음"
+        audibleClips == 0 -> "음소거"
+        audibleClips < timeline.clips.size -> "일부 구간만 소리 사용"
+        else -> "소리 사용"
+    }
+    return "예상 결과 · MP4 · ${formatTime(timeline.totalDurationMs)} · $audio"
+}
+
 @Composable
 internal fun ExportModeDialog(
     assessment: ExportAssessment,
+    requested: EditTimeline,
     retryingFastExport: Boolean,
     canSave: Boolean,
     onAllowReencode: () -> Unit,
@@ -265,10 +280,12 @@ internal fun ExportModeDialog(
                 )
                 Text("선택한 구간 그대로 저장", color = palette.primaryText,
                     style = MaterialTheme.typography.titleSmall)
+                Text(exportPreviewText(requested), color = palette.primaryText,
+                    style = MaterialTheme.typography.bodyMedium)
                 Text(
                     "내가 설정한 시작·끝 시간은 바뀌지 않습니다. " +
                         "필요하면 영상 또는 소리를 다시 변환하므로 저장 시간이 길어질 수 있습니다. " +
-                        "실제 처리 방식은 완료 후 확인할 수 있습니다.",
+                        "변환 시 기기에 따라 HDR 영상의 색과 밝기가 달라질 수 있습니다. 실제 처리 방식은 완료 후 확인할 수 있습니다.",
                     color = palette.secondaryText,
                     style = MaterialTheme.typography.bodySmall,
                 )

@@ -796,6 +796,7 @@ fun QuickCutApp(
             return { model.commitExportReview(context, review, ExportMode.FAST_ONLY, suggestion) }
         }
         ExportModeDialog(
+            requested = review.timeline,
             assessment = if (review.retryingFastExport) review.assessment.copy(
                 explanation = model.exportDiagnostics.explanation().ifBlank {
                     "고속 복사를 완료하지 못했습니다. 세부 원인은 확인할 수 없습니다."

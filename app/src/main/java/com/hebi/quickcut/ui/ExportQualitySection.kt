@@ -72,7 +72,7 @@ internal fun ExportQualitySection(
         Text("내보내기 품질", color = palette.primaryText,
             style = MaterialTheme.typography.titleMedium)
         Text(
-            "자동 설정은 원본 화질을 유지하며 가능한 경우 고속 저장을 사용합니다. " +
+            "자동 설정은 가능한 경우 영상을 다시 변환하지 않고 고속 저장합니다. " +
                 "품질을 직접 지정하면 재인코딩을 승인해야 합니다.",
             color = palette.secondaryText,
             style = MaterialTheme.typography.bodySmall,

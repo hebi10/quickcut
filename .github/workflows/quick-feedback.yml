@@ -34,8 +34,10 @@ jobs:
           python-version: "3.12"
       - name: Static syntax of release and emulator scripts
         run: |
-          bash -n scripts/android-emulator-check.sh scripts/android-instrumentation-check.sh \
-            scripts/android-dialog-geometry-check.sh scripts/build-native-smartcut.sh
+          for script in scripts/android-emulator-check.sh scripts/android-instrumentation-check.sh scripts/android-dialog-geometry-check.sh scripts/build-native-smartcut.sh; do
+            bash -n "$script" || exit 1
+          done
+          python3 scripts/test-ci-proofs.py
           python3 -m py_compile scripts/ci-native-cache.py scripts/ci-android-health.py \
             scripts/test-ci-native-cache.py scripts/test-ci-android-health.py
       - name: Fail-closed native cache and emulator identity tests

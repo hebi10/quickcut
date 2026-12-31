@@ -81,6 +81,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: read
       id-token: write
     env:
       RELEASE_SHA: ${{ needs.gate.outputs.sha }}
@@ -184,6 +185,15 @@ jobs:
         with:
           gradle-version: "9.4.1"
           cache-disabled: true
+      - name: Require reviewed corresponding source for Ads or UMP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --console=plain -PquickcutTestVersionCode="$RELEASE_VERSION_CODE" :app:dependencies --configuration releaseRuntimeClasspath > "$RUNNER_TEMP/runtime.txt"
+      - name: Check QC-AD-LICENSE before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_proofs.py ads "$RELEASE_SHA" "$RUNNER_TEMP/runtime.txt"
       - name: Build APK and AAB signed with the existing QuickCut upload key
         env:
           QUICKCUT_KEYSTORE_BASE64: ${{ secrets.QUICKCUT_KEYSTORE_BASE64 }}

@@ -66,6 +66,7 @@ jobs:
     permissions:
       contents: write
       actions: read
+      issues: read
     env:
       RELEASE_SHA: ${{ needs.gate.outputs.sha }}
       RELEASE_TAG: ${{ needs.gate.outputs.tag }}
@@ -132,6 +133,15 @@ jobs:
         with:
           gradle-version: "9.4.1"
           cache-disabled: true
+      - name: Require reviewed corresponding source for Ads or UMP
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --console=plain -PquickcutTestVersionCode="$RELEASE_VERSION_CODE" :app:dependencies --configuration releaseRuntimeClasspath > "$RUNNER_TEMP/runtime.txt"
+      - name: Check QC-AD-LICENSE before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_proofs.py ads "$RELEASE_SHA" "$RUNNER_TEMP/runtime.txt"
       - name: Build release for configured signing mode
         env:
           SIGNING_MODE: ${{ steps.signing.outputs.mode }}

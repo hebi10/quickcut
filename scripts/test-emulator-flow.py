@@ -163,6 +163,11 @@ if name == "adb":
         print(os.environ.get("QUICKCUT_EMULATOR_API", "35"))
         sys.exit(0)
     if args[:3] == ["exec-out", "run-as", "com.hebi.quickcut"]:
+        if (os.environ.get("MISSING_EXTRACTION_CAPTURES") == "1"
+                and args[-1].endswith(("stage14_extraction_tablet_largefont.png",
+                                       "ui04b_extraction_largefont.png"))):
+            print(f"cat: {args[-1]}: No such file or directory")
+            sys.exit(0)
         if os.environ.get("STAGE13_CAPTURE_STATUS") == "1" and any("stage13_" in a for a in args):
             sys.exit(43)
         if os.environ.get("STAGE7_CAPTURE_STATUS") == "1":
@@ -432,6 +437,19 @@ class EmulatorFlowTest(unittest.TestCase):
         self.assertEqual(phases, ["preflight", "full"])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Missing/corrupt PNG evidence", result.stdout + result.stderr)
+
+    def test_missing_extraction_capture_text_is_not_saved_as_a_png(self):
+        result, root, _, phases = self.run_flow(MISSING_EXTRACTION_CAPTURES=1)
+        self.assertEqual(phases, ["preflight", "full"])
+        self.assertNotEqual(result.returncode, 0)
+        images = root / "quickcut-design-review"
+        for name in ("stage14_extraction_tablet_largefont.png", "ui04b_extraction_largefont.png"):
+            self.assertFalse((images / name).exists())
+            self.assertNotIn("screenshot preserved: " + name, result.stdout)
+            self.assertIn("invalid capture: " + name, result.stdout)
+        self.assertTrue((images / "stage14_extraction_three.png").is_file())
+        self.assertTrue((images / "ui04b_extraction_three.png").is_file())
+        self.assertFalse((root / "quickcut-stage20-evidence/verified-screens-and-tests.json").exists())
 
     def test_ui04b_bad_template_dialog_capture_fails_closed(self):
         result, _, _, phases = self.run_flow(UI04B_CAPTURE_STATUS=1)

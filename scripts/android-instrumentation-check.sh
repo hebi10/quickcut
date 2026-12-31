@@ -501,23 +501,35 @@ for name in ("stage16_crop_vertical.png", "stage16_crop_square.png",
     if zlib.crc32(data[12:29]) & 0xffffffff != int.from_bytes(data[29:33], "big"):
         raise SystemExit(f"Corrupt Stage16 capture header: {p}")
 PYCROP
+# adb exec-out can return success and put a missing-file error in stdout.
+# Keep that output out of the evidence directory's PNGs. Full checks still run below.
+pull_extraction_png() {
+  local output="quickcut-design-review/$1"
+  if timeout --kill-after=2s 20s adb exec-out run-as com.hebi.quickcut cat "files/design-review/$1" > "$output.part" &&
+      cmp -s -n 8 "$output.part" <(printf '\x89PNG\r\n\x1a\n') &&
+      mv -f -- "$output.part" "$output"; then
+    return 0
+  fi
+  rm -f -- "$output.part"
+  return 1
+}
 # Stage 14: phone, three-segment and large-font tablet screenshots from the real Android UI.
 for file in stage14_extraction_one.png stage14_extraction_three.png \
     stage14_extraction_tablet_largefont.png; do
-  if timeout --kill-after=2s 20s adb exec-out run-as com.hebi.quickcut cat "files/design-review/$file" > "quickcut-design-review/$file" && [[ -s "quickcut-design-review/$file" ]]; then
+  if pull_extraction_png "$file"; then
     echo "Stage 14 screenshot preserved: $file"
   else
-    echo "::error::Stage 14 screenshot missing or empty: $file"
+    echo "::error::Stage 14 missing or invalid capture: $file"
     if [[ "$first_failure" -eq 0 ]]; then first_failure=1; fi
   fi
 done
 # UI-04-B: four original Android screen captures for segment and batch/template work.
 for file in ui04b_extraction_three.png ui04b_extraction_largefont.png \
     ui04b_batch_setup.png ui04b_batch_templates.png; do
-  if timeout --kill-after=2s 20s adb exec-out run-as com.hebi.quickcut cat "files/design-review/$file" > "quickcut-design-review/$file" && [[ -s "quickcut-design-review/$file" ]]; then
+  if pull_extraction_png "$file"; then
     echo "UI-04-B screenshot preserved: $file"
   else
-    echo "::error::UI-04-B screenshot missing or empty: $file"
+    echo "::error::UI-04-B missing or invalid capture: $file"
     if [[ "$first_failure" -eq 0 ]]; then first_failure=1; fi
   fi
 done

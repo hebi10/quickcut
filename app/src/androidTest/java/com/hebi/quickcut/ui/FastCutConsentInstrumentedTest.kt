@@ -25,12 +25,15 @@ class FastCutConsentInstrumentedTest {
         compose.setContent {
             QuickCutTheme {
                 ExportModeDialog(ExportAssessment(false, "키프레임 위치 확인", suggestion),
+                    requested = requested,
                     retryingFastExport = false, canSave = true,
                     onAllowReencode = { exact = true },
                     onSuggestedCut = { timeline = suggestion.applyTo(timeline)!! },
                     onDismiss = { dismissed = true })
             }
         }
+        compose.onNodeWithText("예상 결과 · MP4 · 00:04.5 · 소리 사용").assertExists()
+        compose.onNodeWithText("키프레임 위치 확인", substring = true).assertExists()
         compose.onNodeWithText("총 2.5초가 추가로 삭제됩니다.", substring = true).assertExists()
         compose.runOnIdle { assertEquals(requested, timeline) }
     }

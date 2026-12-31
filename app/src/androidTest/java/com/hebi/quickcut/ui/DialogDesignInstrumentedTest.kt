@@ -1,5 +1,7 @@
 package com.hebi.quickcut.ui
 
+import com.hebi.quickcut.editor.EditTimeline
+import com.hebi.quickcut.editor.VideoClip
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
@@ -83,6 +85,7 @@ class DialogDesignInstrumentedTest {
         compose.setContent {
             QuickCutTheme {
                 ExportModeDialog(ExportAssessment(false, "키프레임 위치 확인"),
+                    requested = EditTimeline(listOf(VideoClip(1, "content://video/1", 8_000L))),
                     retryingFastExport = false, canSave = true,
                     onAllowReencode = {}, onSuggestedCut = null, onDismiss = {})
             }
